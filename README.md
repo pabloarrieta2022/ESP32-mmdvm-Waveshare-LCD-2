@@ -6,11 +6,10 @@ Parte de [ESP32 MMDVM Hotspot Community Edition](https://github.com/fernandofate
 
 ## Instalar desde el navegador
 
-[Abrir el instalador público para la Waveshare LCD-2](https://pabloarrieta2022.github.io/ESP32-mmdvm-Waveshare-LCD-2/)
+[Instalador para la Waveshare LCD-2](https://pabloarrieta2022.github.io/ESP32-mmdvm-Waveshare-LCD-2/)
 
 Abrilo con Chrome o Edge de escritorio. Con un cable USB-C de datos, conectá la placa manteniendo presionado **BOOT** y después soltalo. Seleccioná **Conectar e instalar** y elegí el puerto serie. La primera instalación usa la imagen completa y reemplaza la configuración guardada.
 
-Para instalar desde una página alojada en tu propio repositorio, seguí [Publicar con GitHub Pages](PUBLICAR-EN-GITHUB.md).
 
 ## Pantalla y controles
 
