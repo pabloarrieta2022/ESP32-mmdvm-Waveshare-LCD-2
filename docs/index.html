@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Instalador MMDVM Hotspot CE · Waveshare LCD-2</title>
+  <link rel="stylesheet" href="install.css">
+  <script type="module" src="install.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="context">ESP32 MMDVM Hotspot CE</p>
+      <h1>Instalador Waveshare<br>LCD-2</h1>
+      <p>Primera instalación por USB para la ESP32-S3-Touch-LCD-2 y LCD-2-C.</p>
+    </header>
+    <section aria-labelledby="connect-title">
+      <h2 id="connect-title">Conectá la placa</h2>
+      <ol>
+        <li>Usá un cable USB-C de datos y cerrá cualquier monitor serie.</li>
+        <li>Mantené presionado <kbd>BOOT</kbd>, conectá el USB y soltá <kbd>BOOT</kbd>.</li>
+        <li>Elegí el nuevo puerto COM en el selector del navegador y seguí el diálogo de instalación.</li>
+      </ol>
+      <div class="actions">
+        <label><input type="checkbox" id="confirm"> Confirmo que es una Waveshare LCD-2 y que esta instalación reemplaza la configuración guardada.</label>
+        <p id="status" role="status">Preparando el instalador…</p>
+        <esp-web-install-button manifest="./manifest.json" hidden>
+          <button slot="activate" id="install" disabled>Conectar e instalar</button>
+        </esp-web-install-button>
+        <noscript>Activá JavaScript para usar el instalador.</noscript>
+      </div>
+    </section>
+    <details>
+      <summary>No aparece el puerto o la pantalla queda en modo descarga</summary>
+      <p>Con el USB conectado, mantené <kbd>BOOT</kbd>, pulsá y soltá <kbd>RESET</kbd>, y luego soltá <kbd>BOOT</kbd>. En Windows, revisá si aparece un COM en el Administrador de dispositivos. Al terminar de grabar, pulsá <kbd>RESET</kbd> sin tocar <kbd>BOOT</kbd>.</p>
+    </details>
+    <details>
+      <summary>Ver los pines del MMDVM</summary>
+      <figure>
+        <img src="Waveshare-LCD2-pines-MMDVM.png" alt="Vista trasera con USB-C abajo. Fila derecha de arriba hacia abajo: 3V3, GND, TXD GPIO43 hacia RX del módem y RXD GPIO44 hacia TX del módem.">
+        <figcaption><a href="Waveshare-LCD2-pines-MMDVM.png" download>Guardar imagen de cableado</a></figcaption>
+      </figure>
+    </details>
+    <footer>
+      <a href="codigo-fuente.zip" download>Código fuente</a>
+      <a href="LICENSE">Licencia del firmware</a>
+      <a href="THIRD_PARTY_NOTICES.md">Créditos</a>
+      <span>PD2EMC y PD8JO · Community Edition de PU2TQF</span>
+    </footer>
+  </main>
+</body>
+</html>
