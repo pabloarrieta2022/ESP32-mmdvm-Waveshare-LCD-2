@@ -78,9 +78,11 @@ String getSystemFirmwarePageHTML()
   html += "<div class='metric'><span class='metric-label'>Version:</span><span class='metric-value'>" CE_EDITION_NAME " " + String(ceVersion()) + " (" + firmwareVersion + ")</span></div>";
   html += "<div class='metric'><span class='metric-label'>Build Date:</span><span class='metric-value'>" + String(__DATE__) + " " + String(__TIME__) + "</span></div>";
   html += "<div class='metric'><span class='metric-label'>Firmware Size:</span><span class='metric-value'>" + String(sketch_size) + " bytes</span></div>";
+  html += "<div class='metric'><span class='metric-label'>Update source:</span><span class='metric-value'>"
+          "<a href='" CE_RELEASES_WEB_URL "' target='_blank' rel='noopener'>Waveshare LCD-2 GitHub Releases</a></span></div>";
   html += "<div class='metric'><span class='metric-label'>Update channel:</span><span class='metric-value'>"
           "<select id='ce-chan' onchange='ceChan(this.value)' style='padding:4px;border:1px solid var(--border-color);border-radius:4px;background:var(--input-bg);color:var(--text-color);'>"
-          "<option value='stable'>Stable</option><option value='beta'>Beta (test versions)</option></select></span></div>";
+          "<option value='stable'>Stable</option><option value='beta'>Test releases</option></select></span></div>";
 #if CE_EDITION_SWITCH
   html += "<div class='metric'><span class='metric-label'>Edition:</span><span class='metric-value'>"
           "<select id='ce-ed' onchange='ceEd(this.value)' style='padding:4px;border:1px solid var(--border-color);border-radius:4px;background:var(--input-bg);color:var(--text-color);'>"
@@ -93,10 +95,10 @@ String getSystemFirmwarePageHTML()
   html += "<div id='ce-install-wrap' style='display:none;margin:8px 0;'><a href='javascript:void(0)' onclick='ceInstall(\"\")' class='btn btn-success'>Install the update and restart</a>"
           "<div style='font-size:0.85em;opacity:0.8;margin-top:4px;'>The update goes into the other firmware slot, replacing what is there. Your settings stay.</div></div>";
   html += "<details style='margin-top:8px;'><summary style='cursor:pointer;color:#007bff;font-size:0.9em;'>Choose a version (rollback)</summary>"
-          "<div style='font-size:0.85em;opacity:0.8;margin:6px 0;'>Any version listed here can be installed, older ones too. Stable versions are tested by more people. Beta versions bring the newest changes first.</div>"
+          "<div style='font-size:0.85em;opacity:0.8;margin:6px 0;'>Any version listed here can be installed, older ones too. Test releases are listed in the Test releases channel.</div>"
           "<div id='ce-list' style='font-size:0.9em;'>Check first</div></details>";
   // texts the list is built from: in the page so the translation covers them
-  html += "<span id='ce-t' hidden><span>Install</span><span>installed</span><span>stable</span><span>beta</span><span>newest</span><span>Install this edition</span></span><script src='/js/system-firmware-1.js?v=" WEB_ASSETS_HASH "'></script><details style='margin-top:10px;'><summary style='cursor:pointer;color:#007bff;font-size:0.9em;'>Other update options</summary><div style='margin-top:8px;'><p>Download first, flash when you confirm:</p><div style='margin-bottom: 10px;'><label for='version-select' style='display: block; margin-bottom: 5px; font-weight: bold;'>Update Version:</label><select id='version-select' style='width: 100%; padding: 8px; border: 1px solid var(--border-color); border-radius: 4px; background: var(--input-bg); color: var(--text-color);'><option value='ce' selected>Waveshare LCD-2 (when published)</option>";   // web/js/system-firmware-1.js
+  html += "<span id='ce-t' hidden><span>Install</span><span>installed</span><span>stable</span><span>test release</span><span>newest</span><span>Install this edition</span></span><script src='/js/system-firmware-1.js?v=" WEB_ASSETS_HASH "'></script><details style='margin-top:10px;'><summary style='cursor:pointer;color:#007bff;font-size:0.9em;'>Other update options</summary><div style='margin-top:8px;'><p>Download first, flash when you confirm:</p><div style='margin-bottom: 10px;'><label for='version-select' style='display: block; margin-bottom: 5px; font-weight: bold;'>Update Version:</label><select id='version-select' style='width: 100%; padding: 8px; border: 1px solid var(--border-color); border-radius: 4px; background: var(--input-bg); color: var(--text-color);'><option value='ce' selected>Waveshare LCD-2 (when published)</option>";   // web/js/system-firmware-1.js
   html += "</select>"
           "</div>"
           "<div class='action-buttons-vertical'>"

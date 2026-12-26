@@ -38,8 +38,9 @@
 #include "src/display/flags_data.h"
 #include "src/system/system_modem.h"   // mmdvmReady, modemPresent
 #include "src/display/touch_cst816d.h"
+#include "src/boards/lcd2_sensors.h"
 #include "src/system/system_sdcard.h"
-#include "src/mmdvm/mmdvm_dmr.h"       // dmrLastNetTxMs / dmrLastNetRxMs (data arrows)
+#include "src/mmdvm/mmdvm_dmr.h"
 #include "src/mmdvm/mmdvm_mode.h"      // multi-mode core: active mode, mode switch
 #include "src/mmdvm/mmdvm_ysf.h"       // YSF reflector, link state
 #include "src/system/system_ysfdir.h"   // YSF reflector list
@@ -258,7 +259,7 @@ static const uint16_t C_DIM    = RGB565(80, 95, 105);
 // Backlight brightness steps (same idea as the OLED contrast steps: full, mid, dim, off)
 static const uint8_t BRIGHTNESS_STEPS[] = {255, 102, 26, 0};
 static int brightnessStep = 0;
-static const int TFT_PAGE_COUNT = 6;  // pages the knob turns through (see PAGE_COUNT)
+static const int TFT_PAGE_COUNT = 7;  // pages the knob turns through (see PAGE_COUNT)
 static int footerDots = -1;          // page indicator: index of the page on screen, -1 = none
 static volatile int requestedStep = -1;   // from the web interface, applied by the TFT task
 static int lastOnStep = 0;                // brightness to return to when switched on again
@@ -429,7 +430,6 @@ static int16_t drawBattery(int16_t rightX, int16_t y) {
 // ---- Status icons (phone style), right to left before the battery: WiFi, network, modem ----------
 // Each icon is 15 px wide, 14 px high, drawn with lines/rectangles (no bitmaps). Room for more later
 // (e.g. Bluetooth): add a draw function and one line in drawStatusIcons().
-extern bool dmrServerEspNow;
 static const uint16_t C_ICON_OFF = RGB565(70, 85, 95);
 
 static void iconWifi(int16_t x, int16_t y) {           // 4 signal bars from the RSSI (15 x 14)
@@ -446,26 +446,15 @@ static void iconWifi(int16_t x, int16_t y) {           // 4 signal bars from the
   }
 }
 
-// BrandMeister data arrows (15 x 14): ↑ RF → network (green, like the RX badge), ↓ network → RF
-// (red, like the TX badge). Dim when connected and idle, bright while DMRD packets flow
-// (last packet in that direction < DATA_LIT_MS ago). Grey = DMR off, orange = connecting.
-static const unsigned long DATA_LIT_MS = 200;
-static bool dataFlowing(unsigned long lastMs) { return lastMs != 0 && millis() - lastMs < DATA_LIT_MS; }
-
-static void iconNetwork(int16_t x, int16_t y, bool upActive, bool downActive) {
-  uint16_t upC, downC;
-  if (!modeDmrEnabled) {
-    upC = downC = C_ICON_OFF;
-  } else if (!(dmrLoggedIn || dmrServerEspNow)) {
-    upC = downC = C_ORANGE;
-  } else {
-    upC   = upActive   ? RGB565(60, 230, 90)  : RGB565(25, 90, 40);    // bright / dim green
-    downC = downActive ? RGB565(255, 60, 60)  : RGB565(100, 30, 30);   // bright / dim red
-  }
-  // up arrow (left): RF → network
+// Wi-Fi data arrows. The TX/RX badge shows the radio direction separately.
+static void iconNetwork(int16_t x, int16_t y, WifiTraffic traffic) {
+  const bool up = WiFi.status() == WL_CONNECTED || softAPActive;
+  const uint16_t upC = !up ? C_ICON_OFF : traffic.tx ? RGB565(60, 230, 90) : RGB565(25, 90, 40);
+  const uint16_t downC = !up ? C_ICON_OFF : traffic.rx ? RGB565(255, 60, 60) : RGB565(100, 30, 30);
+  // Up: hotspot to Wi-Fi
   g->fillTriangle(x + 3, y, x, y + 5, x + 6, y + 5, upC);
   g->fillRect(x + 2, y + 5, 3, 9, upC);
-  // down arrow (right): network → RF
+  // Down: Wi-Fi to hotspot
   g->fillRect(x + 10, y, 3, 9, downC);
   g->fillTriangle(x + 11, y + 14, x + 8, y + 9, x + 14, y + 9, downC);
 }
@@ -492,11 +481,9 @@ static void iconModem(int16_t x, int16_t y) {           // radio mast with waves
 
 // Draws the icons right-aligned ending at rightX; returns their left x
 static int16_t drawStatusIcons(int16_t rightX, int16_t y) {
-  bool upActive = dataFlowing(dmrLastNetTxMs);
-  bool downActive = dataFlowing(dmrLastNetRxMs);
   int16_t x = rightX - 15;
   iconWifi(x, y);                          x -= 20;
-  iconNetwork(x, y, upActive, downActive); x -= 20;
+  iconNetwork(x, y, wifiTraffic()); x -= 20;
   iconModem(x, y);
   return x;
 }
@@ -1254,7 +1241,10 @@ static void drawCallView(const CallView &v, int pulse) {
   station.toUpperCase();
   int16_t badgeX = drawStateBadge(v.live, v.fromRf, true);
   printFit(station, 6, 3, 2, RGB565_WHITE, max(1, (badgeX - 12) / 12));   // never under the badge
-  int16_t batteryLeft = drawBattery(g->width() - 6, 7);
+  const auto sensors = lcd2SensorsSnapshot();
+  const String charge = sensors.batteryValid ? String(batteryPercent(sensors.batteryMv / 1000.0f)) + "%" : "--%";
+  const int16_t batteryLeft = g->width() - 5 - 6 * charge.length();
+  printFit(charge, batteryLeft, 7, 1, sensors.batteryValid ? C_GREEN : C_DIM, 4);
   drawStatusIcons(batteryLeft - 6, 3);
 
   // Map with the caller's country lit up (call colour while live, dimmer for the last heard), own
@@ -1262,7 +1252,18 @@ static void drawCallView(const CallView &v, int pulse) {
   float oLat, oLon, cLat, cLon, ox, oy, cx, cy;
   bool haveOwn = ownPosition(oLat, oLon) && mapInside(oLat);
   const char *callerIso = nullptr;
-  bool haveCaller = !v.empty && findCountry(v.country, cLat, cLon, &callerIso) && mapInside(cLat);
+  String callerCountry = v.country;
+  bool knownCountry = !v.empty && findCountry(callerCountry, cLat, cLon, &callerIso);
+  if (!v.empty && !knownCountry) {
+    static String cachedCall, countryByPrefix;
+    if (cachedCall != v.callsign) {
+      cachedCall = v.callsign;
+      countryByPrefix = countryFromCallsign(v.callsign);
+    }
+    knownCountry = findCountry(countryByPrefix, cLat, cLon, &callerIso);
+    if (knownCountry && callerCountry.isEmpty()) callerCountry = countryByPrefix;
+  }
+  const bool haveCaller = knownCountry && mapInside(cLat);
   int litPixels = 0;
   if (!haveCaller) drawWorldMap();
   else if (!v.live) litPixels = drawWorldMap(callerIso, RGB565(112, 98, 62), RGB565(84, 74, 48));
@@ -1351,12 +1352,12 @@ static void drawCallView(const CallView &v, int pulse) {
     if (v.mode == MMDVM_MODE_DMR && v.groupCall && v.talkgroup == XLX_RF_TG && dmrXlxActive())
       route = dmrXlxLabel();                        // XLX: the reflector and module instead of TG 6
     if (v.slot) route += (route.length() ? "  TS" : "TS") + String(v.slot);
-    printFit(route, 6, 126, 2, accent, 15);
-    // Country flag at a fixed spot near the right of the map, with some room before the panel
-    // (skipped if the TG text is too long)
-    int16_t flagX = MAP_X + WORLDMAP_W - FLAG_W - 6;
-    int16_t routeEnd = 6 + (int16_t)min((int)route.length(), 15) * 12;
-    if (callerIso && routeEnd + 8 <= flagX) drawFlag(callerIso, flagX, 125);
+    printFit(route, 6, 123, 2, accent, 15);
+    // A separate slot below the route and above the footer, clear of the operator card.
+    constexpr int16_t flagX = 164;
+    constexpr int16_t flagY = 140;
+    if (callerIso && drawFlag(callerIso, flagX, flagY))
+      g->drawRect(flagX - 1, flagY - 1, FLAG_W + 2, FLAG_H + 2, C_GRID);
   }
 
   // Right: caller panel
@@ -1372,7 +1373,7 @@ static void drawCallView(const CallView &v, int pulse) {
     printFit(v.name, 202, 66, 2, text, 9);
     printFit(v.city, 202, 92, 1, C_MUTED, 18);
     printFit(v.state, 202, 104, 1, C_MUTED, 18);
-    printFit(v.country, 202, 116, 1, C_MUTED, 18);
+    printFit(callerCountry, 202, 116, 1, C_MUTED, 18);
     printFit(v.bottomLine, 202, 136, 1, v.live ? C_GREEN : C_DIM, 18);
   }
 
@@ -1750,10 +1751,10 @@ static bool drawVoiceActivityScreen(int pulse) {
 // The commercial pocket hotspot has only the power switch and the rotary knob (turn + push), so
 // everything is reachable from here: push opens the menu, turn moves, push confirms, hold goes back.
 // The list is built each time: "Link TG <heard>" only shows when there is a talkgroup to link.
-enum MenuItem : uint8_t { MI_LINK_HEARD, MI_TALKGROUPS, MI_PRIV_CANCEL, MI_UNLINK, MI_WIFI, MI_QR, MI_TODAY, MI_RADIO, MI_CALIB,
+enum MenuItem : uint8_t { MI_LINK_HEARD, MI_TALKGROUPS, MI_PRIV_CANCEL, MI_UNLINK, MI_WIFI, MI_PHONE, MI_QR, MI_TODAY, MI_RADIO, MI_CALIB,
                           MI_PROFILES, MI_BRIGHTNESS, MI_SCREEN_OFF, MI_TIMEOUT, MI_BATSAVER, MI_BATCAL, MI_ROTATE, MI_LANG, MI_CWID,
                           MI_TELEMETRY, MI_TELMAP, MI_UPDATE, MI_CREDITS, MI_RESTART, MI_MODE, MI_YSF, MI_DSTAR, MI_M17, MI_TGREFL, MI_X2D, MI_BACK, MI_COUNT };
-enum SubPage : uint8_t { SUB_NONE, SUB_QR, SUB_WIFI, SUB_TODAY, SUB_RADIO, SUB_UPDATE, SUB_CREDITS, SUB_TG, SUB_PROFILES, SUB_CALIB, SUB_MODE, SUB_YSF, SUB_DSTAR, SUB_M17, SUB_TGREFL, SUB_X2D };
+enum SubPage : uint8_t { SUB_NONE, SUB_QR, SUB_WIFI, SUB_PHONE, SUB_BATTERY_CAL, SUB_TODAY, SUB_RADIO, SUB_UPDATE, SUB_CREDITS, SUB_TG, SUB_PROFILES, SUB_CALIB, SUB_MODE, SUB_YSF, SUB_DSTAR, SUB_M17, SUB_TGREFL, SUB_X2D };
 static bool menuMode = false;
 static int menuSel = 0;                 // index in the list below
 static unsigned long menuMs = 0;
@@ -1792,7 +1793,7 @@ static void menuBuild() {
     if (i == MI_DSTAR || i == MI_M17 || i == MI_X2D) continue;
     if (!dmrActive && (i == MI_LINK_HEARD || i == MI_TALKGROUPS || i == MI_PRIV_CANCEL || i == MI_UNLINK)) continue;
     if (i == MI_LINK_HEARD && !heardTg) continue;
-    if ((i == MI_BATSAVER || i == MI_BATCAL) && !BOARD.hasBattery) continue;
+    if (i == MI_BATSAVER && !BOARD.hasBattery) continue;
     if (i == MI_TELMAP && !telemetryEnabled) continue;
     if (i == MI_PRIV_CANCEL && !dmrPrivateTarget) continue;
     menuItems[menuCount++] = i;
@@ -1816,6 +1817,7 @@ static String menuLabel(uint8_t item) {
     case MI_UNLINK:     return dmrLinkedTg[2] ? TRF("Disconnect TG %s (4000)", String(dmrLinkedTg[2]))
                                               : String(TR("Disconnect TG (4000)"));
     case MI_WIFI:       return TR("Wi-Fi networks");
+    case MI_PHONE:      return tftLang == tftLangIndex("es") ? "Wi-Fi con el celular" : "Set up with phone";
     case MI_QR:         return TR("Web page (QR code)");
     case MI_TODAY:      return TR("Today");
     case MI_RADIO:      return TR("Radio setup");
@@ -1826,17 +1828,7 @@ static String menuLabel(uint8_t item) {
     case MI_TIMEOUT:    return tftScreenTimeoutMin ? TRF("Screen timeout: %s min", String(tftScreenTimeoutMin))
                                                    : String(TR("Screen timeout: never"));
     case MI_BATSAVER:   return TRF("Battery saver: %s", TR(tftBatterySaver ? TFT_N("on") : TFT_N("off")));
-    case MI_BATCAL: {                                  // "Battery is full": calibrate to it (~3 min, USB out)
-      float f, raw; int left;
-      switch (tftBatteryCalState(f, raw, left)) {
-        case TFT_BATCAL_RUNNING: return left < 0 ? String(TR("Calibrating: waiting for TX to end"))
-                                                 : TRF("Calibrating battery: %s s", String(left));
-        case TFT_BATCAL_DONE:    return TR("Battery calibrated");
-        case TFT_BATCAL_REFUSED: return TR("Not full? Charge, try again");
-        case TFT_BATCAL_USB:     return TR("Unplug USB, then push");
-        default:                 return TR("Battery is full (calibrate)");
-      }
-    }
+    case MI_BATCAL:     return tftLang == tftLangIndex("es") ? "Calibrar bateria" : "Calibrate battery";
     case MI_TELEMETRY:  return TRF("Statistics: %s", TR(telemetryEnabled ? TFT_N("on") : TFT_N("off")));
     case MI_TELMAP:     return TRF("Show on map: %s", TR(telemetryMap ? TFT_N("on") : TFT_N("off")));
     case MI_ROTATE:     return TRF("Rotate screen: %s", tftFlip ? String("180\xC2\xB0") : String(TR("normal")));
@@ -1905,28 +1897,35 @@ static void qrCapture(esp_qrcode_handle_t q) {
       if (esp_qrcode_get_module(q, x, y)) { int k = y * qrSize + x; qrBits[k >> 3] |= 1 << (k & 7); }
 }
 
+static int drawTftQr(const String &text, int x0, int y0) {
+  esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
+  cfg.display_func = qrCapture;
+  cfg.max_qrcode_version = 10;
+  qrSize = 0;
+  if (esp_qrcode_generate(&cfg, text.c_str()) != ESP_OK || qrSize == 0) return 0;
+  const int scale = 130 / (qrSize + 8);
+  const int side = (qrSize + 8) * scale;
+  g->fillRect(x0, y0, side, side, RGB565_WHITE);
+  for (int y = 0; y < qrSize; y++) {
+    for (int x = 0; x < qrSize; x++) {
+      const int bit = y * qrSize + x;
+      if (qrBits[bit >> 3] & (1 << (bit & 7)))
+        g->fillRect(x0 + (x + 4) * scale, y0 + (y + 4) * scale, scale, scale, RGB565_BLACK);
+    }
+  }
+  return side;
+}
+
 static void drawQrPage() {
   extern String mdnsHostname;
   bool ap = !(WiFi.getMode() & WIFI_MODE_STA) || WiFi.status() != WL_CONNECTED;
   String ip = tftPrivacy ? String("192.168.1.50") : (ap ? WiFi.softAPIP() : WiFi.localIP()).toString();
   String url = "http://" + ip + "/";
-  esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
-  cfg.display_func = qrCapture;
-  cfg.max_qrcode_version = 10;
-  qrSize = 0;
-  esp_qrcode_generate(&cfg, url.c_str());
   g->fillScreen(C_BG);
   drawHeader(TR("WEB PAGE"), false);
-  if (qrSize > 0) {
-    int scale = min(4, 130 / (qrSize + 4));
-    int side = (qrSize + 4) * scale, x0 = 8, y0 = 26;
-    g->fillRect(x0, y0, side, side, RGB565_WHITE);
-    for (int y = 0; y < qrSize; y++)
-      for (int x = 0; x < qrSize; x++) {
-        int k = y * qrSize + x;
-        if (qrBits[k >> 3] & (1 << (k & 7))) g->fillRect(x0 + (x + 2) * scale, y0 + (y + 2) * scale, scale, scale, RGB565_BLACK);
-      }
-    int tx = x0 + side + 12;
+  const int side = drawTftQr(url, 8, 26);
+  if (side > 0) {
+    int tx = 8 + side + 12;
     g->setTextSize(1); g->setTextColor(C_MUTED);
     g->setCursor(tx, 36); g->print(TR("Scan with the phone"));
     g->setCursor(tx, 48); g->print(TR("camera to open the"));
@@ -1940,6 +1939,138 @@ static void drawQrPage() {
   drawFooter();
   flush();
 }
+
+bool setupNeeded();
+static uint8_t phoneView = 0;
+
+static String wifiQrEscape(const String &value) {
+  String escaped;
+  for (size_t i = 0; i < value.length(); ++i) {
+    const char ch = value[i];
+    if (ch == '\\' || ch == ';' || ch == ',' || ch == ':' || ch == '"') escaped += '\\';
+    escaped += ch;
+  }
+  return escaped;
+}
+
+static void drawPhonePage() {
+  extern String wifiApSsid, wifiApPassword;
+  extern uint16_t webServerPort;
+  const bool es = tftLang == tftLangIndex("es");
+  const uint32_t left = wifiSetupApLeftMs();
+  g->fillScreen(C_BG);
+  drawHeader(es ? "WI-FI CON EL CELULAR" : "SET UP WITH PHONE", false);
+  if (!left || !softAPActive) {
+    centerText(left ? (es ? "Abriendo red de ajustes..." : "Starting setup Wi-Fi...")
+                    : (es ? "Red de ajustes cerrada" : "Setup Wi-Fi closed"), 80, 1, C_MUTED);
+  } else if (phoneView == 2) {
+    centerText(es ? "Cerrar red de ajustes" : "Close setup Wi-Fi", 68, 2, C_ORANGE);
+    centerText(es ? "Toca OK para finalizar" : "Tap OK to finish", 97, 1, C_MUTED);
+  } else if (tftPrivacy) {
+    centerText(es ? "QR oculto por privacidad" : "QR hidden in privacy mode", 80, 1, C_MUTED);
+  } else {
+    const String port = webServerPort == 80 ? String("") : ":" + String(webServerPort);
+    const String url = "http://" + WiFi.softAPIP().toString() + port + (setupNeeded() ? "/setup" : "/system-wifi");
+    const String join = "WIFI:T:" + String(wifiApPassword.length() ? "WPA" : "nopass") +
+                        ";S:" + wifiQrEscape(wifiApSsid) +
+                        (wifiApPassword.length() ? ";P:" + wifiQrEscape(wifiApPassword) : String("")) + ";;";
+    const int side = drawTftQr(phoneView == 0 ? join : url, 8, 27);
+    const int x = 20 + side;
+    const int cols = (g->width() - x - 4) / 6;
+    printFit(phoneView == 0 ? (es ? "1. Unirse a la red" : "1. Join setup Wi-Fi")
+                            : (es ? "2. Abrir configuracion" : "2. Open settings"), x, 40, 1, C_GREEN, cols);
+    printFit(phoneView == 0 ? wifiApSsid : WiFi.softAPIP().toString(), x, 59, 1, RGB565_WHITE, cols);
+    printFit(es ? "Escanea con la camara" : "Scan with your camera", x, 80, 1, C_MUTED, cols);
+    if (!side) printFit(es ? "QR muy largo" : "QR data too long", x, 99, 1, C_ORANGE, cols);
+  }
+  if (left && softAPActive)
+    centerText(String((left + 59999UL) / 60000UL) + " min", g->height() - 38, 1, C_GREEN);
+  centerText(es ? "Flechas: cambiar   Atras: menu" : "Arrows: change   Back: menu",
+             g->height() - 24, 1, C_DIM);
+  drawFooter();
+  flush();
+}
+
+enum BatteryCalStatus { BAT_CAL_EDIT, BAT_CAL_OK, BAT_CAL_ERROR };
+static BatteryCalStatus batteryCalStatus = BAT_CAL_EDIT;
+static int batteryCalRefMv = 3800;
+
+static portMUX_TYPE webCalLock = portMUX_INITIALIZER_UNLOCKED;
+static Lcd2WebCalStatus webCal{};
+static uint16_t webCalReference = 0;
+
+uint32_t tftRequestLcd2BatteryCal(uint16_t referenceMv) {
+  uint32_t id = 0;
+  portENTER_CRITICAL(&webCalLock);
+  if (webCal.state != Lcd2WebCalState::Pending) {
+    if (++webCal.id == 0) ++webCal.id;
+    id = webCal.id;
+    webCal.state = Lcd2WebCalState::Pending;
+    webCalReference = referenceMv;
+  }
+  portEXIT_CRITICAL(&webCalLock);
+  return id;
+}
+
+Lcd2WebCalStatus tftLcd2BatteryCalStatus() {
+  portENTER_CRITICAL(&webCalLock);
+  const auto status = webCal;
+  portEXIT_CRITICAL(&webCalLock);
+  return status;
+}
+
+static void serviceWebBatteryCalibration(bool radioBusy) {
+  const bool usbHost = usbHostPlugged();
+  portENTER_CRITICAL(&webCalLock);
+  webCal.usbHost = usbHost;
+  webCal.radioBusy = radioBusy;
+  const uint16_t reference = webCal.state == Lcd2WebCalState::Pending ? webCalReference : 0;
+  portEXIT_CRITICAL(&webCalLock);
+  if (!reference) return;
+
+  Lcd2WebCalState result;
+  if (usbHost) result = Lcd2WebCalState::UsbHost;
+  else if (radioBusy || batteryTxBusy()) result = Lcd2WebCalState::RadioBusy;
+  else {
+    switch (lcd2BatteryCalibrate(reference)) {
+      case Lcd2CalibrationResult::Saved: result = Lcd2WebCalState::Saved; break;
+      case Lcd2CalibrationResult::NoReading: result = Lcd2WebCalState::NoReading; break;
+      case Lcd2CalibrationResult::StorageError: result = Lcd2WebCalState::StorageError; break;
+      default: result = Lcd2WebCalState::OffsetRange; break;
+    }
+  }
+  portENTER_CRITICAL(&webCalLock);
+  webCal.state = result;
+  portEXIT_CRITICAL(&webCalLock);
+}
+
+static void drawBatteryCalPage() {
+  const bool es = tftLang == tftLangIndex("es");
+  const auto reading = lcd2SensorsSnapshot();
+  g->fillScreen(C_BG);
+  drawHeader(es ? "CALIBRAR BATERIA" : "BATTERY CALIBRATION", false);
+  centerText(es ? "Desconecta USB y mide la bateria" : "Unplug USB and measure the battery", 32, 1, C_MUTED);
+  const String raw = reading.batteryValid ? String(reading.batteryRawMv / 1000.0f, 3) + " V" : "-- V";
+  centerText((es ? "Lectura sin ajuste: " : "Unadjusted reading: ") + raw, 54, 1, C_MUTED);
+  centerText((es ? "Referencia: " : "Reference: ") + String(batteryCalRefMv / 1000.0f, 2) + " V",
+             78, 2, RGB565_WHITE);
+  centerText(es ? "Flechas: +/- 0.01 V   OK: guardar" : "Arrows: +/- 0.01 V   OK: save", 111, 1, C_MUTED);
+  const char *status = "";
+  uint16_t color = C_ORANGE;
+  if (usbHostPlugged()) status = es ? "Desconecta el cable USB" : "Disconnect the USB cable";
+  else if (batteryTxBusy()) status = es ? "Espera a que termine TX" : "Wait until TX has ended";
+  else if (!reading.batteryValid) status = es ? "Sin lectura de bateria" : "No battery reading";
+  else if (batteryCalStatus == BAT_CAL_ERROR) status = es ? "No guardado (limite +/-0.25 V)" : "Save failed (limit +/-0.25 V)";
+  else if (batteryCalStatus == BAT_CAL_OK) {
+    color = C_GREEN;
+    status = es ? "Calibracion guardada" : "Calibration saved";
+  }
+  centerText(status, 132, 1, color);
+  centerText(es ? "Atras: menu" : "Back: menu", g->height() - 24, 1, C_DIM);
+  drawFooter();
+  flush();
+}
+
 
 // ---- Wi-Fi networks (knob only) -----------------------------------------------------------------
 // Saved list: the saved slots with the signal from a scan; push connects. Its last row opens the
@@ -3757,6 +3888,8 @@ static void drawSubPage() {
   switch (subPage) {
     case SUB_QR: drawQrPage(); break;
     case SUB_WIFI: drawWifiPage(); break;
+    case SUB_PHONE: drawPhonePage(); break;
+    case SUB_BATTERY_CAL: drawBatteryCalPage(); break;
     case SUB_TODAY: drawTodayPage(); break;
     case SUB_RADIO: drawRadioPage(); break;
     case SUB_CREDITS: drawCreditsPage(); break;
@@ -3778,11 +3911,36 @@ static void drawSubPage() {
 // Pages (button 2 cycles): main (live call / last heard), recent calls, status, system
 static const int PAGE_COUNT = TFT_PAGE_COUNT;
 static const int PAGE_TALKGROUPS = 4;
+static const int PAGE_SENSORS = 6;
 static const int PAGE_HOSE = 5;        // BrandMeister talkgroups active now
 static int page = 0;
 
 static int pulsePhase = 0;
 static bool appliedFlip = false;   // rotation currently set on the panel (setting tftFlip may change)
+
+static void drawSensorsPage() {
+  const auto sensors = lcd2SensorsSnapshot();
+  g->fillScreen(C_BG);
+  drawHeader(tftLang == tftLangIndex("es") ? "SENSORES" : "SENSORS", true);
+  const String voltage = sensors.batteryValid ? String(sensors.batteryMv / 1000.0f, 2) + " V" : String("-- V");
+  const String charge = sensors.batteryValid ? "  " + String(batteryPercent(sensors.batteryMv / 1000.0f)) + "%" : "";
+  centerText("VBAT  " + voltage + charge, 34, 2, RGB565_WHITE);
+  if (sensors.imuValid) {
+    char line[48];
+    snprintf(line, sizeof(line), "X %+.2f   Y %+.2f   Z %+.2f",
+             sensors.accelerationG[0], sensors.accelerationG[1], sensors.accelerationG[2]);
+    centerText("ACC (g)", 68, 1, C_GREEN);
+    centerText(line, 82, 1, RGB565_WHITE);
+    snprintf(line, sizeof(line), "X %+.1f   Y %+.1f   Z %+.1f",
+             sensors.rotationDps[0], sensors.rotationDps[1], sensors.rotationDps[2]);
+    centerText("GYRO (deg/s)", 105, 1, C_GREEN);
+    centerText(line, 119, 1, RGB565_WHITE);
+  } else {
+    centerText(tftLang == tftLangIndex("es") ? "IMU sin datos" : "IMU unavailable", 87, 2, C_MUTED);
+  }
+  drawFooter();
+  flush();
+}
 
 static void drawPage() {
   // display off: no need to draw, unless the web interface asks for a frame (live view keeps working)
@@ -3803,6 +3961,7 @@ static void drawPage() {
     case 2:  drawStatusPage(); break;
     case PAGE_TALKGROUPS: drawTalkgroupsPage(); break;
     case PAGE_HOSE: drawHosePage(); break;
+    case PAGE_SENSORS: drawSensorsPage(); break;
     default: drawSystemPage(); break;
   }
 }
@@ -4993,7 +5152,9 @@ static void tftTask(void *) {
   lastUserActivity = millis();
   inputQueue = xQueueCreate(16, sizeof(uint8_t));
   encoderBegin();
-  if (!touchBegin()) addLogMessage("[TFT Task] Could not start the touch I2C bus");
+  const bool touchBusReady = touchBegin();
+  if (!touchBusReady) addLogMessage("[TFT Task] Could not start the touch I2C bus");
+  lcd2SensorsBegin(touchBusReady);
 
   unsigned long lastDraw = 0;
   unsigned long lastActivity = 0;
@@ -5070,6 +5231,19 @@ static void tftTask(void *) {
         bool back = ev == EV_PUSH_LONG || ev == EV_RIGHT_LONG;
         if (subPage == SUB_WIFI) {
           back = wifiInput(ev, back);
+        } else if (subPage == SUB_PHONE) {
+          if (ev == EV_RIGHT || ev == EV_LEFT) phoneView = (phoneView + (ev == EV_RIGHT ? 1 : 2)) % 3;
+          if (ev == EV_PUSH) {
+            if (phoneView == 2 && wifiSetupApOn()) wifiLeaveSetup();
+            else back = !wifiSetupApOn();
+          }
+        } else if (subPage == SUB_BATTERY_CAL) {
+          if (ev == EV_RIGHT || ev == EV_LEFT) {
+            batteryCalRefMv = constrain(batteryCalRefMv + (ev == EV_RIGHT ? 10 : -10), 3000, 4250);
+            batteryCalStatus = BAT_CAL_EDIT;
+          } else if (ev == EV_PUSH && !usbHostPlugged() && !batteryTxBusy()) {
+            batteryCalStatus = lcd2BatteryCalibrate(batteryCalRefMv) == Lcd2CalibrationResult::Saved ? BAT_CAL_OK : BAT_CAL_ERROR;
+          }
         } else if (subPage == SUB_TG) {
           back = tgInput(ev, back);
         } else if (subPage == SUB_PROFILES) {
@@ -5156,6 +5330,12 @@ static void tftTask(void *) {
               dmrUnlinkRequested = true;
               addLogMessage("[TFT Task] Unlink (4000) from the knob menu");
               break;
+            case MI_PHONE:
+              phoneView = 0;
+              if (!wifiSetupApOn()) wifiSetupApStart(600000UL);
+              menuMode = false;
+              subPage = SUB_PHONE;
+              break;
             case MI_WIFI: {
               menuMode = false; subPage = SUB_WIFI; wifiConnecting = -1; wifiSel = 0; wifiView = WV_SAVED;
               int slots[WIFI_SLOT_COUNT];
@@ -5186,8 +5366,11 @@ static void tftTask(void *) {
               break;
             }
             case MI_BATCAL: {
-              float f, raw; int left;
-              if (tftBatteryCalState(f, raw, left) != TFT_BATCAL_RUNNING) tftBatteryCalStart();
+              const auto reading = lcd2SensorsSnapshot();
+              batteryCalRefMv = reading.batteryValid ? constrain(((reading.batteryMv + 5) / 10) * 10, 3000, 4250) : 3800;
+              batteryCalStatus = BAT_CAL_EDIT;
+              menuMode = false;
+              subPage = SUB_BATTERY_CAL;
               break;
             }
             case MI_BATSAVER:
@@ -5331,6 +5514,8 @@ static void tftTask(void *) {
                   (subPage == SUB_YSF && (ysfView == YV_TYPE || ysfView == YV_FCS_TYPE)) || (subPage == SUB_DSTAR && dsView == DV_TYPE) ||
                   (subPage == SUB_TGREFL && tgrView == TRV_TYPE) || (subPage == SUB_X2D && x2dView == X2V_TYPE);
     unsigned long idleLimit = !subPage ? 15000UL : typing || subPage == SUB_CALIB ? 180000UL : 60000UL;
+    if (subPage == SUB_PHONE && wifiSetupApOn()) menuMs = millis();
+    if (subPage == SUB_BATTERY_CAL) idleLimit = 180000UL;
     if (menuMode && batCalState == TFT_BATCAL_RUNNING) menuMs = millis();   // the countdown stays on screen
     if ((menuMode || subPage) && !busyUpdate && millis() - menuMs > idleLimit) {
       if (subPage == SUB_CALIB) calibClose(false);              // left alone: nothing changes
@@ -5417,6 +5602,9 @@ static void tftTask(void *) {
       if (shown) wakeScreen();                       // calls / pages / system messages wake the screen
     }
     batteryReport();
+    const bool batteryBusy = batteryTxBusy();
+    lcd2SensorsPoll(batteryBusy);
+    serviceWebBatteryCalibration(batteryBusy);
     screenTimeoutCheck();
     hoseVisible = !screenAsleep;                     // BM live page: no feed while the screen sleeps
     {                                                // panel keep-alive: every 5 s and after each call
@@ -5431,9 +5619,14 @@ static void tftTask(void *) {
       }
     }
     if (snapshotRequested && !activityShown) lastDraw = 0;   // web wants a frame: draw now
-    // idle page: once per second, faster while DMRD packets flow (so the data arrows light up)
-    unsigned long pageInterval = (dataFlowing(dmrLastNetTxMs) || dataFlowing(dmrLastNetRxMs)) ? 150 : bigScrolling ? 250 : 1000;
+    // Refresh the call page for both edges of a traffic pulse, without speeding up the other pages.
+    static WifiTraffic drawnTraffic{};
+    const WifiTraffic traffic = wifiTraffic();
+    const bool trafficChanged = traffic.tx != drawnTraffic.tx || traffic.rx != drawnTraffic.rx;
+    const bool trafficRedraw = page == 0 && !menuMode && !subPage && trafficChanged;
+    const unsigned long pageInterval = trafficRedraw || bigScrolling ? 250 : 1000;
     if (!activityShown && millis() - lastDraw > pageInterval) {
+      drawnTraffic = traffic;
       drawPage();
       lastDraw = millis();
     }

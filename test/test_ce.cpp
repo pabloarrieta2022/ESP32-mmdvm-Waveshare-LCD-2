@@ -14,6 +14,9 @@ static void testVersions() {
   CHECK(ceTagNewer("v2027.01.03", "v2026.12.31"));
   CHECK(ceTagNewer("v2026.12.10", "v2026.12.09"));
   CHECK(ceTagNewer("v2026.12.06.2", "dev"));                  // local build: any release
+  CHECK(ceTagNewer("v1.01", "v1.00"));
+  CHECK(!ceTagNewer("v1.00", "v1.01"));
+  CHECK(!ceTagNewer("v1.00", "v1.00"));
   CHECK(!ceTagNewer("", "dev"));                              // nothing known
   CHECK(!ceTagNewer(nullptr, "v2026.12.06"));
   CHECK(!ceTagNewer("v2026.12.06.2", "v2026.12.06.2-3-gabc123"));  // main after its tag
@@ -76,6 +79,8 @@ static void testFirmwareId() {
   ceFirmwareId("v2026.12.11.13", true, "Dec 11 2026", b, sizeof(b));  CHECK(strcmp(b, "20261211_ESP32_CE_BM_13") == 0);
   ceFirmwareId("v2026.12.07", false, "Dec 11 2026", b, sizeof(b));    CHECK(strcmp(b, "20261207_ESP32_CE") == 0);
   ceFirmwareId("v2026.12.12.1-beta.2", false, "Dec 11 2026", b, sizeof(b)); CHECK(strcmp(b, "20261212_ESP32_CE_1_BETA") == 0);
+  ceFirmwareId("v1.00", false, "Dec 25 2026", b, sizeof(b)); CHECK(strcmp(b, "20261225_ESP32_CE_1.00") == 0);
+  ceFirmwareId("v1.01", false, "Dec 25 2026", b, sizeof(b)); CHECK(strcmp(b, "20261225_ESP32_CE_1.01") == 0);
   ceFirmwareId("dev", false, "Dec  3 2026", b, sizeof(b)); CHECK(strcmp(b, "20261203_ESP32_CE_DEV") == 0);
   char s[10]; ceFirmwareId("v2026.12.11.13", true, "Dec 11 2026", s, sizeof(s)); CHECK(strlen(s) == 9);
 }

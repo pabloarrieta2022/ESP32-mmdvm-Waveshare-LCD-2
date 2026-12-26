@@ -46,6 +46,15 @@ int  tftBatteryRemainingMin();
 // stores factor = 4.15 V / reading in NVS "hwcal" (same as the original firmware); also automatic
 // after a long charge, and from a multimeter in the console. State: one of TFT_BATCAL_*.
 enum { TFT_BATCAL_IDLE = 0, TFT_BATCAL_RUNNING, TFT_BATCAL_DONE, TFT_BATCAL_REFUSED, TFT_BATCAL_USB };
+enum class Lcd2WebCalState : uint8_t { Idle, Pending, Saved, UsbHost, RadioBusy, NoReading, OffsetRange, StorageError };
+struct Lcd2WebCalStatus {
+  uint32_t id;
+  Lcd2WebCalState state;
+  bool usbHost;
+  bool radioBusy;
+};
+uint32_t tftRequestLcd2BatteryCal(uint16_t referenceMv);
+Lcd2WebCalStatus tftLcd2BatteryCalStatus();
 void tftBatteryCalStart();
 void tftBatteryCalReset();
 int  tftBatteryCalState(float &factor, float &lastRaw, int &secondsLeft);

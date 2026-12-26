@@ -16,6 +16,7 @@
 
 inline constexpr int LCD2_BOOT0_OPTION = 16;
 inline constexpr int LCD2_RESET_OPTION = 21;
+inline constexpr int LCD2_BATTERY_ADC_PIN = 5;
 inline constexpr int LCD2_WIDTH = 320;
 inline constexpr int LCD2_HEIGHT = 240;
 inline constexpr int LCD2_CONTENT_HEIGHT = 170;

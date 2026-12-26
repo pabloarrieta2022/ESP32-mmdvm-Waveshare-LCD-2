@@ -85,7 +85,7 @@ String getSystemHardwarePageHTML()
   html += "</div>";
 
   html += "<div class='card'>"
-          "<h3>Buttons &amp; Battery</h3>";
+          "<h3>Buttons</h3>";
   pinRow("External encoder switch:", pin(BOARD.buttonPin) + " (select, hold = back)");
   {
     extern int encoderAPin, encoderBPin;            // set by the board preset (Modem Settings)
@@ -94,8 +94,129 @@ String getSystemHardwarePageHTML()
                                 : String("none"));
   }
   pinRow("Status LED:", BOARD.ledPin >= 0 ? pin(BOARD.ledPin) : String("none"));
-  pinRow("Battery:", BOARD.hasBattery ? pin(BOARD.batteryPin) + " (ADC, 1:2 divider)" : String("none"));
   html += "</div>";
+  html += R"LCD2(<div class='card'><h3>Battery</h3>
+<div class='metric'><span class='metric-label'>Charge estimate</span><strong id='lcd2-charge'>—</strong></div>
+<div class='metric'><span class='metric-label'>Battery voltage</span><span id='lcd2-vbat'>—</span></div>
+<div class='metric'><span class='metric-label'>Raw reading (GPIO5)</span><span id='lcd2-raw'>—</span></div>
+<div class='metric'><span class='metric-label'>Saved correction</span><span id='lcd2-offset'>—</span></div>
+<p id='lcd2-reading-state' aria-live='polite' style='font-size:0.85em;color:var(--text-muted)'></p>
+<details style='margin-top:10px'>
+  <summary style='color:var(--link-color);cursor:pointer'>Calibrate battery</summary>
+  <p style='font-size:0.85em'>Disconnect USB, run the hotspot on battery and measure the battery terminals with a multimeter. Wait until the modem is idle.</p>
+  <form id='lcd2-cal-form'>
+    <div class='metric'>
+      <label class='metric-label' for='lcd2-ref'>Measured voltage (V)</label>
+      <input id='lcd2-ref' type='number' inputmode='decimal' min='3.000' max='4.250' step='0.001' placeholder='3.850' required style='width:100px'>
+    </div>
+    <button id='lcd2-cal-save' type='submit' class='btn btn-primary' disabled>Save calibration</button>
+    <p id='lcd2-cal-result' role='status' style='font-size:0.85em'></p>
+  </form>
+</details>
+</div>
+<div class='card'><h3>Motion sensor (QMI8658)</h3>
+<div class='metric'><span class='metric-label'>Sensor status</span><span id='lcd2-imu-state'>—</span></div>
+<div class='metric'><span class='metric-label'>Acceleration X/Y/Z (g)</span><span id='lcd2-acc'>—</span></div>
+<div class='metric'><span class='metric-label'>Gyroscope X/Y/Z (°/s)</span><span id='lcd2-gyro'>—</span></div>
+</div>
+<div class='card'><h3>Diagnostics</h3>
+<div class='metric'><span class='metric-label'>Wi-Fi signal</span><span id='lcd2-wifi'>—</span></div>
+<div class='metric'><span class='metric-label'>Free internal RAM</span><span id='lcd2-heap'>—</span></div>
+<div class='metric'><span class='metric-label'>Free PSRAM</span><span id='lcd2-psram'>—</span></div>
+</div>
+<script>
+(function () {
+  const field = id => document.getElementById('lcd2-' + id);
+  const put = (id, value) => {
+    const element = field(id);
+    if (element.textContent !== value) element.textContent = value;
+  };
+  const value = (number, format) => Number.isFinite(number) ? format(number) : '—';
+  const volts = number => value(number, n => (n / 1000).toFixed(3) + ' V');
+  const kib = number => value(number, n => Math.round(n / 1024) + ' KiB');
+  const vector = v => Array.isArray(v) ? v.map(x => x.toFixed(2)).join(' / ') : '—';
+  const results = {
+    saved: 'Calibration saved on the hotspot.',
+    usb_host: 'Disconnect USB before calibrating.',
+    radio_busy: 'Wait for transmission to end and try again.',
+    no_reading: 'Battery reading unavailable.',
+    offset_range: 'The correction exceeds ±0.250 V. Check the multimeter reading.',
+    storage_error: 'The hotspot could not save the calibration.'
+  };
+  let ready = false;
+  let requestId = 0;
+  let deadline = 0;
+  let submitting = false;
+
+  async function refresh() {
+    try {
+      const response = await fetch('/api/lcd2-sensors', {cache: 'no-store'});
+      if (!response.ok) throw new Error('Sensor request failed');
+      const data = await response.json();
+      const calibration = data.calibration;
+      put('charge', value(data.battery_percent, n => n + '%'));
+      put('vbat', volts(data.battery_mv));
+      put('raw', volts(data.battery_raw_mv));
+      put('offset', value(data.battery_offset_mv, n => (n > 0 ? '+' : '') + n + ' mV'));
+      put('imu-state', data.imu ? 'Active' : 'Unavailable');
+      put('acc', vector(data.imu && data.imu.acceleration_g));
+      put('gyro', vector(data.imu && data.imu.rotation_dps));
+      put('wifi', value(data.wifi_rssi_dbm, n => n + ' dBm'));
+      put('heap', kib(data.internal_free_bytes));
+      put('psram', kib(data.psram_free_bytes));
+
+      let condition = '';
+      if (calibration.usb_host) condition = 'USB host detected. Disconnect USB to calibrate.';
+      else if (calibration.radio_busy) condition = 'Reading held during transmission.';
+      else if (data.battery_mv === null || data.battery_age_ms > 3000) condition = 'Waiting for a current battery reading.';
+      put('reading-state', condition);
+      ready = !condition && calibration.state !== 'pending';
+
+      if (requestId && requestId === calibration.id && calibration.state !== 'pending') {
+        put('cal-result', results[calibration.state] || 'Calibration result unavailable.');
+        requestId = 0;
+      }
+    } catch {
+      ready = false;
+      for (const name of ['charge', 'vbat', 'raw', 'offset', 'imu-state', 'acc', 'gyro', 'wifi', 'heap', 'psram']) put(name, '—');
+      put('reading-state', 'Hardware readings unavailable.');
+    } finally {
+      if (requestId && Date.now() > deadline) {
+        put('cal-result', 'No reply from the hotspot. Check the saved correction before trying again.');
+        requestId = 0;
+      }
+      field('cal-save').disabled = !ready || submitting || !!requestId;
+      setTimeout(refresh, requestId ? 500 : 2000);
+    }
+  }
+
+  field('cal-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!ready || submitting || requestId) return;
+    submitting = true;
+    field('cal-save').disabled = true;
+    put('cal-result', 'Saving calibration…');
+    try {
+      const reference = Math.round(field('ref').valueAsNumber * 1000);
+      const response = await fetch('/api/lcd2-sensors/calibration', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({reference_mv: reference})
+      });
+      if (!response.ok) throw new Error(await response.text());
+      requestId = (await response.json()).id;
+      deadline = Date.now() + 12000;
+    } catch (error) {
+      put('cal-result', error.message || 'Calibration request failed.');
+    } finally {
+      submitting = false;
+      field('cal-save').disabled = !ready || !!requestId;
+    }
+  });
+  refresh();
+})();
+</script>
+)LCD2";
 
   // Boot screen (requested by users): made in the browser (canvas), sent as a TL01 colour logo to
   // /api/tft-bootlogo. The bottom 38 px stay the firmware's: version and the authors' credits.

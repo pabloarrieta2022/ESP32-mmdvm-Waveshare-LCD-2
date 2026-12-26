@@ -156,7 +156,7 @@ inline int batteryEstimateMin(float pctNow, float pctAtUnplug, float minutesOnBa
 // It must start with the date: BrandMeister refuses the config (NAK) for "dev_ESP32_CE".
 // Until 11/12/2026 the CE sent the upstream constant "20261206_ESP32_BETA" on every version.
 #include <cstdio>
-// buildDate: __DATE__ ("Dec 11 2026"), for a build that is not a release
+// buildDate: __DATE__ ("Dec 11 2026"), also used for numbered releases such as v1.00.
 inline void ceFirmwareId(const char *tag, bool bmEdition, const char *buildDate, char *out, unsigned size) {
   CeTag t = ceTagParse(tag);
   const char *ed = bmEdition ? "CE_BM" : "CE";
@@ -166,7 +166,10 @@ inline void ceFirmwareId(const char *tag, bool bmEdition, const char *buildDate,
     for (int i = 0; i < 12 && buildDate; i++)
       if (buildDate[0] == mon[i * 3] && buildDate[1] == mon[i * 3 + 1] && buildDate[2] == mon[i * 3 + 2]) m = i + 1;
     if (buildDate && m) sscanf(buildDate + 4, "%d %d", &d, &y);
-    snprintf(out, size, "%04d%02d%02d_ESP32_%s_DEV", y, m, d, ed);
+    if (t.ok && t.count == 2)
+      snprintf(out, size, "%04d%02d%02d_ESP32_%s_%d.%02d", y, m, d, ed, t.num[0], t.num[1]);
+    else
+      snprintf(out, size, "%04d%02d%02d_ESP32_%s_DEV", y, m, d, ed);
     return;
   }
   int n = snprintf(out, size, "%04d%02d%02d_ESP32_%s", t.num[0], t.num[1], t.num[2], ed);
