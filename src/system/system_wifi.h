@@ -36,6 +36,9 @@ extern DNSServer dnsServer;
 // A slot is used when it has an SSID; "-" is what an emptied slot may hold
 inline bool wifiSlotUsed(const String &ssid) { return ssid.length() && ssid != "-"; }
 void initWiFiTask();
+
+struct WifiTraffic { bool tx; bool rx; };
+WifiTraffic wifiTraffic();
 extern volatile int wifiSwitchSlot;
 extern volatile uint8_t wifiSwitchResult;
 // A Wi-Fi scan and a connection attempt cannot run together: WiFi.begin() aborts the scan and the
@@ -60,7 +63,7 @@ void wifiTask(void *parameter);
 // try is still running.
 enum WifiTryState : uint8_t { WIFI_TRY_IDLE, WIFI_TRY_REQUESTED, WIFI_TRY_BUSY, WIFI_TRY_OK, WIFI_TRY_FAILED };
 #define WIFI_SAVE_ANY -1
-bool         wifiRequestTry(const String &ssid, const String &pass, int saveSlot = 0);
+bool         wifiRequestTry(const String &ssid, const String &pass, int saveSlot = 0, const String &label = String());
 int          wifiSlotFor(const String &ssid, bool *replaces = nullptr);   // where a new network is saved
 int          wifiTrySavedSlot();   // slot the last successful try was saved in, -1 = none
 WifiTryState wifiTryState();
@@ -79,5 +82,10 @@ void         wifiTryClear();   // back to idle after the result was reported
 // so an internet outage never turns into a restart loop. Router answers = master or internet: nothing.
 void wifiNetworkOk();
 void wifiNetworkSilent();
+
+void wifiSetupApStart(uint32_t ms);
+bool wifiSetupApOn();
+uint32_t wifiSetupApLeftMs();
+void wifiLeaveSetup();
 
 #endif // SYSTEM_WIFI_H

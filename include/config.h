@@ -426,15 +426,12 @@ const int MMDVM_TX_LEVEL = 128;   // TX level (0-255)
 #ifndef CE_VERSION
 #define CE_VERSION "dev"
 #endif
-#define CE_REPO "fernandofatech/esp32-mmdvm-hotspot-ce"
+#define CE_REPO "pabloarrieta2022/ESP32-mmdvm-Waveshare-LCD-2"
+#define CE_RELEASES_WEB_URL "https://github.com/" CE_REPO "/releases"
 #define CE_RELEASE_API_URL "https://api.github.com/repos/" CE_REPO "/releases/latest"
 #define CE_RELEASE_DOWNLOAD "https://github.com/" CE_REPO "/releases/latest/download/"
 // Channels and rollback: the newest releases (stable and beta pre-releases), and the file of one tag
 #define CE_RELEASES_API_URL "https://api.github.com/repos/" CE_REPO "/releases?per_page=12"
-// The same list, trimmed, published by the CI on the project site. Checked first: the GitHub API allows only
-// 60 requests an hour per public IP without a login, and a home or CGNAT IP shared with other devices runs
-// out (the check then fails with "GitHub answered 403"). GitHub stays as the fallback.
-#define CE_RELEASES_SITE_URL "https://hotspot.moretes.com/releases.json"
 #define CE_RELEASE_TAG_DOWNLOAD "https://github.com/" CE_REPO "/releases/download/"
 
 // Online releases provide a separate asset for the Waveshare LCD-2.

@@ -78,6 +78,8 @@ String getSystemFirmwarePageHTML()
   html += "<div class='metric'><span class='metric-label'>Version:</span><span class='metric-value'>" CE_EDITION_NAME " " + String(ceVersion()) + " (" + firmwareVersion + ")</span></div>";
   html += "<div class='metric'><span class='metric-label'>Build Date:</span><span class='metric-value'>" + String(__DATE__) + " " + String(__TIME__) + "</span></div>";
   html += "<div class='metric'><span class='metric-label'>Firmware Size:</span><span class='metric-value'>" + String(sketch_size) + " bytes</span></div>";
+  html += "<div class='metric'><span class='metric-label'>Update source:</span><span class='metric-value'>"
+          "<a href='" CE_RELEASES_WEB_URL "' target='_blank' rel='noopener'>Waveshare LCD-2 GitHub Releases</a></span></div>";
   html += "<div class='metric'><span class='metric-label'>Update channel:</span><span class='metric-value'>"
           "<select id='ce-chan' onchange='ceChan(this.value)' style='padding:4px;border:1px solid var(--border-color);border-radius:4px;background:var(--input-bg);color:var(--text-color);'>"
           "<option value='stable'>Stable</option><option value='beta'>Beta (test versions)</option></select></span></div>";

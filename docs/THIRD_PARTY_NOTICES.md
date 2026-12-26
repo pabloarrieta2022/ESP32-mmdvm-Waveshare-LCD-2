@@ -107,11 +107,15 @@ the firmware.
   the web player uses the same idea — the hotspot hands the raw Codec 2 voice to the browser, which
   decodes it with WebAssembly. Built independently, no code copied.
 
-## Loaded by the web flasher page (not stored in this repository)
+## Web installer and diagrams
 
-`docs/index.html` loads **ESP Web Tools** (ESPHome project, https://github.com/esphome/esp-web-tools, Apache-2.0)
-from the unpkg CDN when the page is opened. It includes Espressif's esptool-js (Apache-2.0). Nothing of it is copied
-into this repository.
+The installer serves **ESP Web Tools** and **esptool-js** from the bundled JavaScript in
+`docs/vendor/`. Both projects use Apache-2.0. The bundle's license is in
+[vendor/LICENSE](vendor/LICENSE). Upstream projects are [ESP Web Tools](https://github.com/esphome/esp-web-tools)
+and [esptool-js](https://github.com/espressif/esptool-js).
+
+The wiring diagrams annotate the rear board photograph and pin numbering from the
+[official Waveshare LCD-2 documentation](https://docs.waveshare.com/ESP32-S3-Touch-LCD-2).
 
 ## Libraries used at build time (not stored in this repository)
 

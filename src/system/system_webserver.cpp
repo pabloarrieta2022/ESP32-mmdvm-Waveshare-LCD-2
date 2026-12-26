@@ -297,6 +297,11 @@ void handleSystemDatabase();
 void handleSystemLittlefs();
 void handleSystemExtra();
 void handleCaptivePortal();
+static constexpr const char *captiveProbePaths[] = {
+  "/generate_204", "/gen_204", "/hotspot-detect.html", "/library/test/success.html",
+  "/connecttest.txt", "/ncsi.txt", "/success.txt", "/canonical.html", "/redirect"
+};
+
 
 void webServerTask(void *parameter) {
     // The global server was constructed at static-init time using WEB_SERVER_PORT.
@@ -327,6 +332,11 @@ void webServerTask(void *parameter) {
   // Global auth middleware - protects all routes when webEnabled is true
   server.addMiddleware([](WebServer &srv, Middleware::Callback next) -> bool {
     powerActivity();   // full CPU clock while someone uses the web interface
+    if (softAPActive && srv.client().localIP() == WiFi.softAPIP()) {
+      for (const char *path : captiveProbePaths) {
+        if (srv.uri() == path) return next();
+      }
+    }
     // Setup wizard on a brand-new hotspot (default callsign AND default web password): no login
     // needed, the default password is public anyway. Everything else stays protected.
     if (setupNeeded() && webUsername == WEB_USERNAME && webPassword == WEB_PASSWORD) {
@@ -579,15 +589,7 @@ void webServerTask(void *parameter) {
   // Captive portal detection endpoints (iOS, Android, Windows, Firefox).
   // When in AP mode these redirect the device's portal-check to the main page,
   // which triggers the automatic "Sign in to network" popup.
-  server.on("/generate_204", handleCaptivePortal);
-  server.on("/gen_204", handleCaptivePortal);
-  server.on("/hotspot-detect.html", handleCaptivePortal);
-  server.on("/library/test/success.html", handleCaptivePortal);
-  server.on("/connecttest.txt", handleCaptivePortal);
-  server.on("/ncsi.txt", handleCaptivePortal);
-  server.on("/success.txt", handleCaptivePortal);
-  server.on("/canonical.html", handleCaptivePortal);
-  server.on("/redirect", handleCaptivePortal);
+  for (const char *path : captiveProbePaths) server.on(path, handleCaptivePortal);
 
   server.onNotFound(handleNotFound);
   server.begin(webServerPort);
@@ -664,8 +666,8 @@ void handleRoot()
 
 void handleNotFound()
 {
-  // In AP/captive-portal mode redirect everything unknown to the main page
-  if (softAPActive) {
+  // Redirect unknown requests from the setup network to the portal.
+  if (softAPActive && server.client().localIP() == WiFi.softAPIP()) {
     handleCaptivePortal();
     return;
   }
@@ -675,7 +677,12 @@ void handleNotFound()
 void handleCaptivePortal()
 {
   String apIp = WiFi.softAPIP().toString();
-  server.sendHeader("Location", "http://" + apIp + "/", true);
+  // On the setup AP (fallback after every saved network failed, or "Set up with phone") a hotspot that
+  // is set up already is there for Wi-Fi (e.g. the phone's own hotspot on the road): open the Wi-Fi page
+  // (after the login). A new hotspot gets "/", which is the setup wizard.
+  const char *path = setupNeeded() ? "/setup" : "/system-wifi";
+  const String port = webServerPort == 80 ? String("") : ":" + String(webServerPort);
+  server.sendHeader("Location", "http://" + apIp + port + path, true);
   server.send(302, "text/plain", "");
 }
 

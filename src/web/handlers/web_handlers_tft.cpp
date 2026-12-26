@@ -26,6 +26,11 @@
 #include "include/config.h"
 
 #if BOARD_HAS_TFT
+#include "src/boards/lcd2_sensors.h"
+#include "src/system/ce_logic.h"
+#include <ArduinoJson.h>
+#include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <LittleFS.h>
 #include "src/system/system_webserver.h"
 #include "src/system/system_logger.h"
@@ -144,7 +149,87 @@ static void handleLangAuto() {
   server.send(200, "text/plain", String("OK: ") + tftLangCode(i));
 }
 
+static const char *lcd2CalStateName(Lcd2WebCalState state) {
+  switch (state) {
+    case Lcd2WebCalState::Pending: return "pending";
+    case Lcd2WebCalState::Saved: return "saved";
+    case Lcd2WebCalState::UsbHost: return "usb_host";
+    case Lcd2WebCalState::RadioBusy: return "radio_busy";
+    case Lcd2WebCalState::NoReading: return "no_reading";
+    case Lcd2WebCalState::OffsetRange: return "offset_range";
+    case Lcd2WebCalState::StorageError: return "storage_error";
+    default: return "idle";
+  }
+}
+
+static void handleLcd2BatteryCalibration() {
+  if (!server.header("Content-Type").equalsIgnoreCase("application/json")) {
+    server.send(415, "text/plain", "Calibration requires a JSON request");
+    return;
+  }
+  const String body = server.arg("plain");
+  if (body.length() > 64) {
+    server.send(400, "text/plain", "Invalid calibration request");
+    return;
+  }
+  JsonDocument request;
+  if (deserializeJson(request, body) || !request["reference_mv"].is<uint16_t>()) {
+    server.send(400, "text/plain", "Send a whole number of millivolts");
+    return;
+  }
+  const auto reference = request["reference_mv"].as<uint16_t>();
+  if (reference < LCD2_BATTERY_REF_MIN_MV || reference > LCD2_BATTERY_REF_MAX_MV) {
+    server.send(400, "text/plain", "Reference must be between 3.00 and 4.25 V");
+    return;
+  }
+  const uint32_t id = tftRequestLcd2BatteryCal(reference);
+  if (id == 0) {
+    server.send(409, "text/plain", "Calibration already in progress");
+    return;
+  }
+  server.send(202, "application/json", "{\"id\":" + String(id) + "}");
+}
+
+static void handleLcd2Sensors() {
+  const auto reading = lcd2SensorsSnapshot();
+  String json = "{\"battery_mv\":";
+  json += reading.batteryValid ? String(reading.batteryMv) : "null";
+  json += ",\"battery_raw_mv\":";
+  json += reading.batteryValid ? String(reading.batteryRawMv) : "null";
+  json += ",\"battery_percent\":";
+  json += reading.batteryValid ? String(batteryPercentCurve(reading.batteryMv / 1000.0f)) : "null";
+  json += ",\"battery_offset_mv\":" + String(reading.batteryOffsetMv);
+  json += ",\"battery_age_ms\":";
+  json += reading.batteryValid ? String(millis() - reading.batterySampleMs) : "null";
+  const auto cal = tftLcd2BatteryCalStatus();
+  json += ",\"calibration\":{\"id\":" + String(cal.id) + ",\"state\":\"" + lcd2CalStateName(cal.state) + "\"";
+  json += ",\"usb_host\":" + String(cal.usbHost ? "true" : "false");
+  json += ",\"radio_busy\":" + String(cal.radioBusy ? "true" : "false") + "}";
+  json += ",\"wifi_rssi_dbm\":";
+  json += WiFi.status() == WL_CONNECTED ? String(WiFi.RSSI()) : "null";
+  json += ",\"internal_free_bytes\":" + String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  json += ",\"psram_free_bytes\":" + String(ESP.getFreePsram());
+  json += ",\"imu\":";
+  if (reading.imuValid) {
+    json += "{\"acceleration_g\":[";
+    for (int i = 0; i < 3; i++) { if (i) json += ','; json += String(reading.accelerationG[i], 3); }
+    json += "],\"rotation_dps\":[";
+    for (int i = 0; i < 3; i++) { if (i) json += ','; json += String(reading.rotationDps[i], 2); }
+    json += "]}";
+  } else {
+    json += "null";
+  }
+  json += '}';
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", json);
+}
+
 void registerTftRoutes() {
+  // Require a JSON POST on writes, so a cross-site HTML form cannot change the voltage offset.
+  const char *headers[] = {"Content-Type"};
+  server.collectHeaders(headers, 1);
+  server.on("/api/lcd2-sensors", HTTP_GET, handleLcd2Sensors);
+  server.on("/api/lcd2-sensors/calibration", HTTP_POST, handleLcd2BatteryCalibration);
   server.on("/api/tft-bootlogo",       HTTP_POST, handleLogoUploadDone, handleLogoUpload);
   server.on("/api/tft-bootlogo/reset", HTTP_POST, handleLogoReset);
   server.on("/api/setup/tft-lang-auto", HTTP_POST, handleLangAuto);

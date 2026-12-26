@@ -18,6 +18,7 @@
 #include "include/config.h"
 #include "src/services/service_mqtt.h"
 #include "esp_netif.h"
+#include <esp_event.h>
 #include "lwip/dns.h"
 #include "ping/ping_sock.h"
 #include <esp_heap_caps.h>
@@ -44,6 +45,41 @@ extern String wifiSlotPass[WIFI_SLOT_COUNT];
 TaskHandle_t wifiTaskHandle = NULL;
 bool softAPActive = false; // Track if Soft AP is running
 
+// ESP-NETIF reports data on the selected interfaces. No packet payload is inspected.
+static std::atomic<uint32_t> lastWifiTx{0};
+static std::atomic<uint32_t> lastWifiRx{0};
+
+WifiTraffic wifiTraffic() {
+  const uint32_t now = millis() | 1;
+  const uint32_t tx = lastWifiTx.load(std::memory_order_relaxed);
+  const uint32_t rx = lastWifiRx.load(std::memory_order_relaxed);
+  static constexpr uint32_t pulseMs = 650;
+  return {tx && now - tx < pulseMs, rx && now - rx < pulseMs};
+}
+
+#ifdef CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC
+static bool wifiTrafficRegistered = false;
+
+static void onWifiTraffic(void *, esp_event_base_t, int32_t, void *data) {
+  const auto &event = *static_cast<const ip_event_tx_rx_t *>(data);
+  // Only STA and AP enable these notifications.
+  auto &stamp = event.dir == ESP_NETIF_TX ? lastWifiTx : lastWifiRx;
+  stamp.store(millis() | 1, std::memory_order_relaxed);
+}
+
+static void enableWifiTraffic(const char *interfaceKey) {
+  if (!wifiTrafficRegistered) {
+    wifiTrafficRegistered = esp_event_handler_register(IP_EVENT, IP_EVENT_TX_RX, onWifiTraffic, nullptr) == ESP_OK;
+    if (!wifiTrafficRegistered) return;
+  }
+  esp_netif_t *netif = esp_netif_get_handle_from_ifkey(interfaceKey);
+  if (netif && esp_netif_tx_rx_event_enable(netif) != ESP_OK)
+    addLogMessage("[WiFi Task] Traffic events unavailable for " + String(interfaceKey));
+}
+#else
+static void enableWifiTraffic(const char *) {}
+#endif
+
 extern void saveSettings();
 
 // New credentials to try (Improv). Single writer (serial task) while IDLE, single reader (WiFi task)
@@ -51,19 +87,26 @@ extern void saveSettings();
 static std::atomic<uint8_t> tryState{WIFI_TRY_IDLE};
 static char trySsid[33];
 static char tryPass[65];
+static char tryLabel[21];
+static SemaphoreHandle_t tryRequestLock = xSemaphoreCreateMutex();
 static int trySaveSlot = 0;        // 0 = Default (Improv), WIFI_SAVE_ANY = wifiSlotFor()
 static int trySavedSlot = -1;
 
-bool wifiRequestTry(const String &ssid, const String &pass, int saveSlot)
+bool wifiRequestTry(const String &ssid, const String &pass, int saveSlot, const String &label)
 {
+  if (!tryRequestLock || xSemaphoreTake(tryRequestLock, 0) != pdTRUE) return false;
   uint8_t st = tryState.load();
-  if (st == WIFI_TRY_REQUESTED || st == WIFI_TRY_BUSY)
+  if (st == WIFI_TRY_REQUESTED || st == WIFI_TRY_BUSY) {
+    xSemaphoreGive(tryRequestLock);
     return false;
+  }
   strlcpy(trySsid, ssid.c_str(), sizeof(trySsid));
   strlcpy(tryPass, pass.c_str(), sizeof(tryPass));
+  strlcpy(tryLabel, label.c_str(), sizeof(tryLabel));
   trySaveSlot = saveSlot;
   trySavedSlot = -1;
   tryState.store(WIFI_TRY_REQUESTED);
+  xSemaphoreGive(tryRequestLock);
   return true;
 }
 
@@ -183,6 +226,23 @@ void initWiFiTask()
     log_e("[WiFi] Task creation FAILED! Free heap: %u", ESP.getFreeHeap());
 }
 
+static volatile unsigned long setupApUntil = 0;
+void wifiSetupApStart(uint32_t ms) { setupApUntil = (millis() + ms) | 1; }
+bool wifiSetupApOn() { return setupApUntil != 0; }
+uint32_t wifiSetupApLeftMs()
+{
+  unsigned long until = setupApUntil;
+  if (!until) return 0;
+  long left = (long)(until - millis());
+  return left > 0 ? (uint32_t)left : 1;   // run out but a phone is still on it: "on", the task extends it
+}
+// Asked for, but the WiFi task has not started the AP yet: a connection attempt in progress gives way
+static bool setupApWaiting() { return setupApUntil && !softAPActive; }
+
+// The WiFi task closes the AP after the confirmation can reach its client.
+static volatile unsigned long leaveSetupAt = 0;   // wifiLeaveSetup(): when, | 1 (0 = not asked)
+void wifiLeaveSetup() { leaveSetupAt = (millis() + 2000UL) | 1; }
+
 /*
  * Start Soft AP fallback mode
  */
@@ -198,8 +258,13 @@ void startSoftAP()
   addLogMessage("[WiFi Task] Starting Soft AP fallback...");
   publishMqtt(mqttWifiTaskTopic.c_str(), "{\"event\":\"softap_starting\"}");
   WiFi.mode(WIFI_AP_STA); // Allow both AP and STA
-  WiFi.softAP(wifiApSsid.c_str(), wifiApPassword.c_str(), wifiApChannel);
+  if (!WiFi.softAP(wifiApSsid.c_str(), wifiApPassword.c_str(), wifiApChannel)) {
+    WiFi.mode(WIFI_STA);
+    addLogMessage("[WiFi Task] Could not start setup AP");
+    return;
+  }
 
+  enableWifiTraffic("WIFI_AP_DEF");
   softAPActive = true;
   String apIp = WiFi.softAPIP().toString();
 
@@ -212,8 +277,8 @@ void startSoftAP()
   publishMqtt(mqttWifiTaskTopic.c_str(),
               "{\"event\":\"softap_started\",\"ssid\":\"" + wifiApSsid + "\",\"ip\":\"" + apIp + "\"}");
 
-  // Start mDNS on AP
-  if (mdnsEnabled)
+  // Start mDNS on AP (connected already - setup AP by hand - it runs for the station and covers the AP too)
+  if (mdnsEnabled && WiFi.status() != WL_CONNECTED)
   {
     if (MDNS.begin(mdnsHostname.c_str()))
     {
@@ -343,6 +408,8 @@ bool tryConnectSlot(int slot)
   {
     if (tryRequested())
       return false; // new credentials (Improv) go first
+    if (setupApWaiting())
+      return false; // setup AP asked for on the screen: it goes first
     if (wifiScanHeld())
       return false; // a scan was asked for: it goes first, the loop tries again after it
     if (ethConnected)
@@ -405,10 +472,10 @@ bool tryAllSlots(bool visibleOnly = false)
 {
   int order[WIFI_SLOT_COUNT];
   bool tried[WIFI_SLOT_COUNT] = {false};
-  int count = (ethConnected || tryRequested() || wifiScanHeld()) ? 0 : visibleSlotsByRssi(order);
+  int count = (ethConnected || tryRequested() || wifiScanHeld() || setupApWaiting()) ? 0 : visibleSlotsByRssi(order);
   for (int k = 0; k < count; k++)
   {
-    if (ethConnected || tryRequested() || wifiScanHeld())
+    if (ethConnected || tryRequested() || wifiScanHeld() || setupApWaiting())
       return false;
     tried[order[k]] = true;
     if (tryConnectSlot(order[k]))
@@ -418,7 +485,7 @@ bool tryAllSlots(bool visibleOnly = false)
     return false;
   for (int i = 0; i < WIFI_SLOT_COUNT; i++)
   {
-    if (ethConnected || tryRequested() || wifiScanHeld())
+    if (ethConnected || tryRequested() || wifiScanHeld() || setupApWaiting())
       return false;
     if (tried[i])
       continue;
@@ -478,6 +545,7 @@ static void handleTryRequest()
   tryState.store(WIFI_TRY_BUSY);
   String ssid = trySsid;
   String pass = tryPass;
+  String label = tryLabel;
   memset(tryPass, 0, sizeof(tryPass));
 
   addLogMessage(String("[WiFi Task] Trying new WiFi settings (") + (trySaveSlot == 0 ? "Improv" : "screen") + "): " + ssid);
@@ -516,14 +584,15 @@ static void handleTryRequest()
   bool replaced = !wifiSlotSsid[slot].isEmpty() && wifiSlotSsid[slot] != ssid;
   wifiSlotSsid[slot] = ssid;
   wifiSlotPass[slot] = pass;
-  if (replaced && slot != 0) wifiSlotLabel[slot] = "";  // old label belonged to the network replaced
+  if (label.length()) wifiSlotLabel[slot] = label;
+  else if (replaced && slot != 0) wifiSlotLabel[slot] = "";  // old label belonged to the network replaced
   saveSettings();
   trySavedSlot = slot;
   addLogMessage("[WiFi Task] New WiFi settings saved as slot " + String(slot) + (slot == 0 ? " (Default)" : ""));
 
   if (softAPActive)
   {
-    stopSoftAP();
+    if (!setupApUntil) stopSoftAP(); // setup AP by hand: stays, the phone on it sees the result
     MDNS.end(); // was started on the AP; restarted for the station below
   }
   onWiFiConnected();
@@ -557,6 +626,7 @@ void wifiTask(void *parameter)
   }
 
   WiFi.mode(WIFI_STA);
+  enableWifiTraffic("WIFI_STA_DEF");
   // Why an attempt failed (wrong password, AP not found, handshake timeout...) goes to the log
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
     staLastReason = info.wifi_sta_disconnected.reason;
@@ -574,7 +644,7 @@ void wifiTask(void *parameter)
     onWiFiConnected();
     retryCount = 0;
   }
-  else if (!ethConnected)
+  else if (!ethConnected && !setupApWaiting())
   {
     retryCount++;
     addLogMessage("[WiFi Task] All slots failed (attempt " + String(retryCount) + "/" + String(wifiMaxRetries) + ")");
@@ -586,6 +656,17 @@ void wifiTask(void *parameter)
   // Monitor connection
   while (true)
   {
+    const unsigned long leaveAt = leaveSetupAt;
+    if (leaveAt && static_cast<long>(millis() - leaveAt) >= 0) {
+      leaveSetupAt = 0;
+      setupApUntil = 0;
+      if (softAPActive) {
+        stopSoftAP();
+        if (WiFi.status() != WL_CONNECTED && !ethConnected) MDNS.end();
+      }
+      retryCount = 0;
+    }
+
     // Network chosen on the screen (knob menu "Wi-Fi networks"): try that slot now, back to the
     // usual order if it does not connect. Nothing is saved: the slots stay as they are.
     if (wifiSwitchSlot >= 0 || tryRequested()) wifiScanHold(0);   // a network was chosen: no more waiting
@@ -598,7 +679,7 @@ void wifiTask(void *parameter)
       waitForScan();
       if (softAPActive)
       {
-        stopSoftAP();
+        if (!setupApUntil) stopSoftAP();
         MDNS.end(); // was started on the AP; onWiFiConnected() starts it again for the station
       }
       bool joined = tryConnectSlot(want);
@@ -624,6 +705,39 @@ void wifiTask(void *parameter)
         retryCount = 0;
     }
 
+    // Setup AP by hand (screen "Set up with phone"): start it now; at the end of its time keep it while
+    // a phone is still on it, else back to normal - the AP goes off below, or stays as the usual fallback
+    static bool setupApWasOn = false;
+    if (setupApUntil)
+    {
+      if ((long)(millis() - setupApUntil) >= 0)
+      {
+        if (softAPActive && WiFi.softAPgetStationNum() > 0)
+          setupApUntil = (millis() + 60000UL) | 1;
+        else
+          setupApUntil = 0;
+      }
+      else if (!softAPActive)
+      {
+        addLogMessage("[WiFi Task] Set up with phone: starting the setup access point (screen menu)");
+        if (WiFi.status() != WL_CONNECTED)
+          WiFi.disconnect(false, false); // a station still searching would pull the AP from channel to channel
+        startSoftAP();
+      }
+      setupApWasOn = true;
+    }
+    if (setupApWasOn && !setupApUntil)
+    {
+      setupApWasOn = false;
+      addLogMessage("[WiFi Task] Set up with phone: ended");
+      // Not the normal fallback (saved networks were not all tried yet): AP off, so the retries go on
+      if (softAPActive && WiFi.status() != WL_CONNECTED && !ethConnected && retryCount < wifiMaxRetries)
+      {
+        stopSoftAP();
+        MDNS.end(); // was started on the AP; onWiFiConnected() starts it again for the station
+      }
+    }
+
     // In Soft AP mode the reconnect below never runs: now and then look for the saved networks
     // and leave the AP when one is back (the network changed while the hotspot was off, the
     // router came back after a power cut...). The first look is 2 minutes after the AP started,
@@ -633,7 +747,7 @@ void wifiTask(void *parameter)
     static unsigned long lastApScan = 0, apScanEvery = 120000UL;
     if (softAPActive && !apWasActive) { lastApScan = millis(); }
     apWasActive = softAPActive;
-    if (softAPActive && !ethConnected && millis() - lastApScan > apScanEvery)
+    if (softAPActive && !setupApUntil && !ethConnected && millis() - lastApScan > apScanEvery)
     {
       lastApScan = millis();
       if (savedNetworkBack())
@@ -658,7 +772,7 @@ void wifiTask(void *parameter)
     }
 
     // Stop Soft AP if we have network connectivity
-    if (softAPActive && (WiFi.status() == WL_CONNECTED || ethConnected))
+    if (softAPActive && !setupApUntil && (WiFi.status() == WL_CONNECTED || ethConnected))
     {
       stopSoftAP();
       retryCount = 0;
@@ -675,7 +789,7 @@ void wifiTask(void *parameter)
         onWiFiConnected();
         retryCount = 0;
       }
-      else if (!ethConnected && !wifiScanHeld())
+      else if (!ethConnected && !wifiScanHeld() && !setupApWaiting())
       {
         retryCount++;
         addLogMessage("[WiFi Task] All slots failed (attempt " + String(retryCount) + "/" + String(wifiMaxRetries) + ")");
@@ -692,7 +806,8 @@ void wifiTask(void *parameter)
     }
 
     // Check every 5 seconds (sooner when a network was chosen on the screen)
-    for (int w = 0; w < WIFI_CHECK_INTERVAL / 250 && wifiSwitchSlot < 0 && !tryRequested(); w++)
+    for (int w = 0; w < WIFI_CHECK_INTERVAL / 250 && wifiSwitchSlot < 0 && !tryRequested() && !setupApWaiting() &&
+                    (!leaveSetupAt || static_cast<long>(millis() - leaveSetupAt) < 0); w++)
       vTaskDelay(250 / portTICK_PERIOD_MS);
   }
 }

@@ -139,3 +139,12 @@ All endpoints are served from the ESP32 webserver. Most return JSON unless other
 ---
 
 **Note:** All endpoints are subject to authentication if enabled. For full details, see the code and UI for each handler.
+
+
+## Sensores de la Waveshare LCD-2
+
+`GET /api/lcd2-sensors` devuelve una instantánea de solo lectura y utiliza la autenticación normal del panel del hotspot. `battery_mv` contiene la tensión VBAT en milivoltios. Los vectores del IMU están ordenados X, Y, Z. Cuando una lectura no está disponible, su campo vale `null`.
+
+```json
+{"battery_mv": 3885, "imu": {"acceleration_g": [0.004, -0.018, 0.995], "rotation_dps": [0.12, -0.05, 0.00]}}
+```

@@ -15,6 +15,7 @@
 #include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <LittleFS.h>
+#include <ArduinoJson.h>
 
 extern volatile bool espFirmwareUpdateActive;
 extern volatile int espFirmwareUpdateProgress;
@@ -122,7 +123,13 @@ static String channelLatest() {
 static void refreshState() {
   latestTag = channelLatest();
   // the other edition is always "available": the same version of it is a different firmware
-  if (latestTag.length()) state = ceUpdateSwitching() || ceVersionNewer(latestTag, ceVersion()) ? CEU_AVAILABLE : CEU_UP_TO_DATE;
+  if (latestTag.isEmpty()) {
+    lastError = "No stable LCD-2 release in the catalog";
+    state = CEU_CHECK_FAILED;
+    return;
+  }
+  lastError = "";
+  state = ceUpdateSwitching() || ceVersionNewer(latestTag, ceVersion()) ? CEU_AVAILABLE : CEU_UP_TO_DATE;
 }
 
 void ceUpdateSetEdition(uint8_t ed) {
@@ -152,96 +159,91 @@ bool ceVersionNewer(const String &latest, const String &current) {
   return ceTagNewer(latest.c_str(), current.c_str());   // see ce_logic.h (tested on the host)
 }
 
-// Value of "key" in the JSON text between from and to: a string (without quotes) or a bare word.
-static String jsonValue(const String &b, const char *key, int from, int to) {
-  int k = b.indexOf(key, from);
-  if (k < 0 || k >= to) return "";
-  int c = b.indexOf(':', k + strlen(key));
-  if (c < 0 || c >= to) return "";
-  int a = c + 1;
-  while (a < to && (b[a] == ' ' || b[a] == '\n' || b[a] == '\r' || b[a] == '\t')) a++;
-  if (a >= to) return "";
-  if (b[a] == '"') {
-    int e = b.indexOf('"', a + 1);
-    return e > a && e < to ? b.substring(a + 1, e) : String("");
-  }
-  int e = a;
-  while (e < to && b[e] != ',' && b[e] != '}' && b[e] != ' ' && b[e] != '\n') e++;
-  return b.substring(a, e);
-}
-
 // The newest releases from the GitHub API, newest first, only those that carry this board's file.
 // The answer (tens of KB) lands in PSRAM; HTTPS itself needs internal RAM, so after hours on the air
 // this can fail like the old check did: the install path then checks again right after a restart.
-static bool getReleaseList(const char *url, bool github, String &b, int &code) {
+static bool getReleaseList(const char *url, String &b, int &code) {
   HTTPClient http;
   http.setConnectTimeout(6000);
   http.setTimeout(15000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.begin(url);
-  http.setUserAgent("esp32-mmdvm-hotspot-ce");
-  if (github) http.addHeader("Accept", "application/vnd.github+json");
+  http.setUserAgent("esp32-mmdvm-waveshare-lcd2");
+  http.addHeader("Accept", "application/vnd.github+json");
   code = http.GET();
   if (code == 200) b = http.getString();
   http.end();
-  return code == 200 && b.indexOf("\"tag_name\"") >= 0;
+  return code == HTTP_CODE_OK;
 }
 
 // A negative code is no HTTP answer at all: the TLS handshake or the TCP connect failed. That is
 // mostly a moment without internal RAM (a DMR burst, a web page being built, Wi-Fi buffers), so it
 // is tried twice more after a pause instead of reporting "unavailable" at once.
-static bool getReleaseListRetry(const char *url, bool github, String &b, int &code) {
+static bool getReleaseListRetry(const char *url, String &b, int &code) {
   for (int attempt = 0; attempt < 3; attempt++) {
     if (attempt) {
-      addLogMessage("[Update] No answer from " + String(github ? "GitHub" : "the site") + " (" + String(code) +
+      addLogMessage("[Update] No answer from GitHub (" + String(code) +
                     "), internal RAM free " + String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) +
                     ", largest block " + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) +
                     ": trying again");
       delay(1500);
     }
     b = "";
-    if (getReleaseList(url, github, b, code)) return true;
+    if (getReleaseList(url, b, code)) return true;
     if (code >= 0) return false;            // a real HTTP answer (404, 403...): no use repeating it
   }
   return false;
 }
 
 static bool fetchReleases() {
-  // The project site first (no rate limit), the GitHub API if the site is down or stale
-  String b;
-  int siteCode = 0, ghCode = 0;
-  if (!getReleaseListRetry(CE_RELEASES_SITE_URL, false, b, siteCode)) {
-    b = "";
-    if (!getReleaseListRetry(CE_RELEASES_API_URL, true, b, ghCode)) {
-      lastError = "Release list unavailable (site " + String(siteCode) + ", GitHub " + String(ghCode) +
-                  (ghCode == 403 ? ": hourly limit of this IP, try later" : "") + ")";
-      return false;
-    }
+  String body;
+  int ghCode = 0;
+  if (!getReleaseListRetry(CE_RELEASES_API_URL, body, ghCode)) {
+    lastError = "LCD-2 GitHub Releases unavailable (" + String(ghCode) + ")";
+    if (ghCode == 403 || ghCode == 429) lastError += ": check GitHub's rate limit";
+    return false;
   }
+
+  JsonDocument filter;
+  filter[0]["tag_name"] = true;
+  filter[0]["draft"] = true;
+  filter[0]["prerelease"] = true;
+  filter[0]["published_at"] = true;
+  filter[0]["assets"][0]["name"] = true;
+  JsonDocument catalog;
+  const auto error = deserializeJson(catalog, body, DeserializationOption::Filter(filter));
+  body = String();
+  if (error || !catalog.is<JsonArray>()) {
+    lastError = "Invalid LCD-2 GitHub Releases response";
+    return false;
+  }
+
   CeRelease found[CE_MAX_RELEASES];
-  int n = 0, k = 0;
-  while (n < CE_MAX_RELEASES) {
-    int t = b.indexOf("\"tag_name\"", k);
-    if (t < 0) break;
-    int next = b.indexOf("\"tag_name\"", t + 10);
-    int end = next < 0 ? (int)b.length() : next;
-    k = end;
-    String tag = jsonValue(b, "\"tag_name\"", t, end);
-    if (!ceTagParse(tag.c_str()).ok || tag.length() >= sizeof(found[0].tag)) continue;
-    if (jsonValue(b, "\"draft\"", t, end) == "true") continue;
-    int asset = b.indexOf(assetName() + "\"", t);
-    if (asset < 0 || asset >= end) continue;        // a release without this board's file
-    CeRelease r;
-    memset(&r, 0, sizeof(r));
-    strncpy(r.tag, tag.c_str(), sizeof(r.tag) - 1);
-    String date = jsonValue(b, "\"published_at\"", t, end);
-    strncpy(r.date, date.c_str(), 10);
-    r.beta = jsonValue(b, "\"prerelease\"", t, end) == "true" || ceTagIsBeta(r.tag);
+  int n = 0;
+  const String requiredAsset = assetName();
+  for (JsonObjectConst entry : catalog.as<JsonArrayConst>()) {
+    const char *tag = entry["tag_name"] | "";
+    if (!ceTagParse(tag).ok || strlen(tag) >= sizeof(found[0].tag) || entry["draft"].as<bool>()) continue;
+    bool compatible = false;
+    for (JsonObjectConst asset : entry["assets"].as<JsonArrayConst>()) {
+      if (requiredAsset == (asset["name"] | "")) {
+        compatible = true;
+        break;
+      }
+    }
+    if (!compatible) continue;
+    CeRelease r{};
+    strlcpy(r.tag, tag, sizeof(r.tag));
+    strlcpy(r.date, entry["published_at"] | "", sizeof(r.date));
+    r.beta = entry["prerelease"].as<bool>() || ceTagIsBeta(r.tag);
     int i = n++;                                    // insertion sort, newest first
     while (i > 0 && ceTagCompare(found[i - 1].tag, r.tag) < 0) { found[i] = found[i - 1]; i--; }
     found[i] = r;
+    if (n == CE_MAX_RELEASES) break;
   }
   if (!n) {
+    latestTag = "";
+    releaseCount = 0;
     lastError = ceUpdateSwitching() ? "No release of this edition for this board" : "No release for this board";
     return false;
   }
