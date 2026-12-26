@@ -13,8 +13,6 @@ Parte de [ESP32 MMDVM Hotspot Community Edition](https://github.com/fernandofate
 
 La primera instalación con GitHub Pages carga `v1.00`. El instalador web usa Web Serial y funciona desde HTTPS. Para actualizar desde el panel, el binario está en [firmware/waveshare-lcd2-app.bin](firmware/waveshare-lcd2-app.bin) y en [GitHub Releases](https://github.com/pabloarrieta2022/ESP32-mmdvm-Waveshare-LCD-2/releases) cuando se publica la versión.
 
-[Guía para publicar el repositorio y el instalador](PUBLICAR-EN-GITHUB.md).
-
 ### Probar Update 1.01
 
 Instalá primero **1.00**. En **System → Firmware**, elegí el canal **Pruebas** y pulsá **Check now**. Cuando aparezca **v1.01**, usá **Install the update and restart**. Si ya estás en una compilación antigua con la fecha en el número de versión, cargá 1.00 una vez con **Upload File** para adoptar la numeración nueva y conservar los ajustes.
