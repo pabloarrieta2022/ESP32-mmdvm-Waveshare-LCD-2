@@ -23,6 +23,7 @@
  */
 
 #include "src/web/handlers/web_handlers_mqtt_settings.h"
+#include "src/services/service_mqtt.h"
 #include "src/system/system_webserver.h"
 #include "src/system/system_logger.h"
 #include "include/config.h"
@@ -89,12 +90,14 @@ void registerMqttSettingsRoutes()
       return;
     }
     String broker = server.arg("broker");
-    uint16_t port = server.arg("port").toInt();
+    const String portText = server.arg("port");
+    char *end = nullptr;
+    const long port = strtol(portText.c_str(), &end, 10);
     if (broker.length() < 3) {
       server.send(400, "text/plain", "ERROR: Broker address too short");
       return;
     }
-    if (port < 1 || port > 65535) {
+    if (!end || *end || port < 1 || port > 65535) {
       server.send(400, "text/plain", "ERROR: Invalid port");
       return;
     }
@@ -196,9 +199,12 @@ void registerMqttSettingsRoutes()
       server.send(400, "text/plain", "ERROR: Missing parameter");
       return;
     }
-    mqttCommandToken = server.arg("token");
+    if (!mqttSetCommandToken(server.arg("token"))) {
+      server.send(503, "text/plain", "MQTT busy. Try again.");
+      return;
+    }
     saveSettings();
     addLogMessage("[Settings] MQTT command token updated");
-    server.send(200, "text/plain", mqttCommandToken.length() > 0 ? "Token saved" : "Token cleared (no token check)"); });
+    server.send(200, "text/plain", mqttCommandToken.length() > 0 ? "Token saved" : "Token cleared (remote commands disabled)"); });
 
 }

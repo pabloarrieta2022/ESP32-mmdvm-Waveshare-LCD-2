@@ -23,5 +23,6 @@ void powerTick();                    // call from the main loop
 void powerActivity();                // something happened that needs full speed for a while
 const char *powerModeName(uint8_t mode);
 bool powerIsIdle();
+float cpuTemperatureC();
 
 #endif // SYSTEM_POWER_H

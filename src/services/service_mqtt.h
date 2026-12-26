@@ -18,10 +18,6 @@
 #include <Arduino.h>
 #include <PubSubClient.h>
 
-// MQTT status
-extern bool mqttConnected;
-extern unsigned long lastMqttAttempt;
-
 // Initialize MQTT task
 void initMqttTask();
 
@@ -31,5 +27,7 @@ bool publishMqtt(const char *topic, String payload);
 
 // Status check
 bool isMqttConnected();
+bool mqttRecoveryActive();
+bool mqttSetCommandToken(const String &token);
 
 #endif

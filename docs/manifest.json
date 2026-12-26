@@ -1,12 +1,12 @@
 {
   "name": "MMDVM Hotspot CE · Waveshare LCD-2",
-  "version": "v1.00",
+  "version": "v1.04",
   "new_install_improv_wait_time": 0,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
-        { "path": "firmware/waveshare-lcd2-factory.bin?v=v1.00", "offset": 0 }
+        { "path": "firmware/waveshare-lcd2-factory.bin?v=v1.04", "offset": 0 }
       ]
     }
   ]

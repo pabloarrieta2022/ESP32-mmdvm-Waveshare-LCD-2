@@ -11,11 +11,11 @@ Parte de [ESP32 MMDVM Hotspot Community Edition](https://github.com/fernandofate
 | Primera instalación | [Instalador web por USB](https://pabloarrieta2022.github.io/ESP32-mmdvm-Waveshare-LCD-2/) en Chrome o Edge de escritorio. |
 | LCD-2 ya configurada con esta adaptación | Cargá `waveshare-lcd2-app.bin` desde **System → Firmware → Other update options → Upload File**. Esta vía conserva la configuración. |
 
-La primera instalación con GitHub Pages carga `v1.00`. El instalador web usa Web Serial y funciona desde HTTPS. Para actualizar desde el panel, el binario está en [firmware/waveshare-lcd2-app.bin](firmware/waveshare-lcd2-app.bin) y en [GitHub Releases](https://github.com/pabloarrieta2022/ESP32-mmdvm-Waveshare-LCD-2/releases) cuando se publica la versión.
+La primera instalación con GitHub Pages carga `v1.04`. El instalador web usa Web Serial y funciona desde HTTPS. Para actualizar desde el panel, el binario está en [firmware/waveshare-lcd2-app.bin](firmware/waveshare-lcd2-app.bin) y en [GitHub Releases](https://github.com/pabloarrieta2022/ESP32-mmdvm-Waveshare-LCD-2/releases) cuando se publica la versión.
 
-### Probar Update 1.01
+### Actualizar desde el panel
 
-Instalá primero **1.00**. En **System → Firmware**, elegí el canal **Pruebas** y pulsá **Check now**. Cuando aparezca **v1.01**, usá **Install the update and restart**. Si ya estás en una compilación antigua con la fecha en el número de versión, cargá 1.00 una vez con **Upload File** para adoptar la numeración nueva y conservar los ajustes.
+En **System → Firmware**, elegí **Estable** y pulsá **Check now**. Cuando aparezca **v1.04**, seleccioná **Install the update and restart**. El hotspot descarga el firmware y conserva la configuración. Si tu versión es anterior a la serie 1.x, usá una vez **Upload File** con el binario de aplicación de 1.04.
 
 ## Pantalla y controles
 
@@ -40,7 +40,11 @@ Las flechas junto a la batería muestran actividad de la interfaz Wi-Fi. La flec
 
 En **System → Firmware**, el origen figura como **Waveshare LCD-2 GitHub Releases**. El canal **Estable** muestra la última versión estable compatible. **Pruebas** incluye las actualizaciones de prueba y las versiones estables. El historial permite elegir una versión compatible anterior.
 
-El firmware consulta el catálogo de [GitHub Releases](https://github.com/pabloarrieta2022/ESP32-mmdvm-Waveshare-LCD-2/releases). Para que aparezca una versión, el Release debe ser público y llevar el archivo `waveshare-lcd2-app.bin` como adjunto. La versión compilada debe coincidir con el tag, por ejemplo `v1.00` para el Release estable y `v1.01` para Update 1.01 en el canal Pruebas. El archivo `waveshare-lcd2-factory.bin` se usa para la primera carga. Si todavía no hay Releases públicos compatibles, podés seguir cargando el binario de aplicación desde **Upload File**.
+El hotspot consulta el catálogo de [GitHub Releases](https://github.com/pabloarrieta2022/ESP32-mmdvm-Waveshare-LCD-2/releases). En **Estable** se ofrece **1.04**. Para la primera carga por USB, usá el instalador web. Para una carga manual que conserve los ajustes, usá el adjunto `waveshare-lcd2-app.bin` en **Upload File**.
+
+### MQTT
+
+En **Services → MQTT**, indicá la dirección del broker y su puerto TCP. El puerto habitual de MQTT sin TLS es **1883**. Guardá y reiniciá una vez para aplicar los cambios. Si el broker no responde, el hotspot reintenta la conexión y el panel sigue disponible.
 
 ## Sensores integrados
 
@@ -58,7 +62,7 @@ Desde el navegador, abrí **Sistema → Hardware → Batería → Calibrar bater
 
 ### Bandera del operador
 
-La pantalla principal reserva un espacio bajo el talkgroup o reflector para la bandera del operador. Se obtiene del país asociado a la llamada o del prefijo del indicativo cuando el país no está en la base. La bandera acompaña la llamada activa y al último operador escuchado. Si el indicativo o el país no se pueden identificar, ese espacio queda libre.
+La pantalla principal muestra la bandera sobre el borde derecho del mapa, justo a la izquierda del indicativo del operador. El fondo del mapa usa su resaltado habitual. Se obtiene del país asociado a la llamada o del prefijo del indicativo cuando el país no está en la base. La bandera acompaña la llamada activa y al último operador escuchado. Si el indicativo o el país no se pueden identificar, ese espacio queda libre.
 
 ### Wi-Fi desde el celular
 
@@ -128,11 +132,11 @@ Para actualizar esta adaptación desde su panel web, usá `firmware/waveshare-lc
 
 ## Comprobación en el equipo
 
-Se verificaron la compilación ESP32-S3, las pruebas del proyecto en PC y el catálogo de actualizaciones con datos simulados. La actividad Wi-Fi en pantalla y la descarga de un Release público quedan pendientes de probar en la placa.
+Se verificaron la compilación ESP32-S3 y las pruebas en PC. Se probó MQTT conectado en la LCD-2 con la corrección de espera del broker.
 
 1. Arrancar por USB y confirmar imagen completa, colores, barras y respuesta en las cuatro esquinas. Probar también **Rotate 180°**.
 2. Abrir el menú, recorrer Wi-Fi y un directorio de reflectores, y comprobar retorno y selección con el táctil y, si está instalado, con el encoder.
-3. Conectar el módem y verificar que el panel web o el monitor serie muestran su versión. Probar enlace y audio DMR y YSF y verificar la bandera debajo del talkgroup o reflector con indicativos de dos países.
+3. Conectar el módem y verificar que el panel web o el monitor serie muestran su versión. Probar enlace y audio DMR y YSF y verificar la bandera sobre el mapa, a la izquierda del indicativo con indicativos de dos países.
 4. Alimentar desde batería. Desde **Hardware → Batería → Calibrar batería**, comparar el voltaje con el multímetro, guardar la calibración, reiniciar y confirmar en la web y en el LCD que se conserva. Verificar que los seis ejes del IMU responden y que el panel web conserva sus lecturas.
 5. Con Wi-Fi conectado, abrir **Wi-Fi con el celular**, escanear ambos QR y verificar que el hotspot mantiene la conexión original mientras el teléfono abre el panel. Probar **Connect now** con una contraseña incorrecta y luego con una válida, y verificar el cierre manual del AP.
 6. Si usás microSD, comprobar montaje y acceso a archivos mientras se navega por la pantalla.

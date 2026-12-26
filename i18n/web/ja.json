@@ -1717,5 +1717,8 @@
 "Calibration already in progress",
 "Test releases",
 "test release",
-"Any version listed here can be installed, older ones too. Test releases are listed in the Test releases channel."
+"Any version listed here can be installed, older ones too. Test releases are listed in the Test releases channel.",
+"TCP MQTT. Default port: 1883.",
+"Token required in MQTT commands. Leave empty to disable remote commands.",
+"MQTT paused after an unexpected reset. Check the settings, then save and reboot to retry."
 ]

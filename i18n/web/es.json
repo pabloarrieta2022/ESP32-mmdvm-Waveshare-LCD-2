@@ -1717,5 +1717,8 @@
 "Ya hay una calibración en curso.",
 "Pruebas",
 "de prueba",
-"Podés instalar cualquiera de las versiones listadas, incluso una anterior. Las actualizaciones de prueba aparecen en el canal Pruebas."
+"Podés instalar cualquiera de las versiones listadas, incluso una anterior. Las actualizaciones de prueba aparecen en el canal Pruebas.",
+"MQTT por TCP. Puerto predeterminado: 1883.",
+"Los comandos MQTT requieren un token. Dejalo vacío para deshabilitar los comandos remotos.",
+"MQTT quedó en pausa tras un reinicio inesperado. Revisá los ajustes, guardá y reiniciá para volver a intentar."
 ]

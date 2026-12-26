@@ -1,3 +1,4 @@
+#include "src/system/system_power.h"
 #include "../include/web_assets.h"
 #include "../include/html_out.h"
 /*
@@ -111,7 +112,7 @@ String getSystemInfoPageHTML()
   html += "<div class='metric'><span class='metric-label'>CPU Frequency:</span><span class='metric-value'>" + String(ESP.getCpuFreqMHz()) + " MHz</span></div>";
 
   // Internal temperature (ESP32-S3)
-  float tempC = temperatureRead();
+  float tempC = cpuTemperatureC();
   if (tempC > -40 && tempC < 125)
   { // Valid range check
     html += "<div class='metric'><span class='metric-label'>CPU Temperature:</span><span class='metric-value'>" + String(tempC, 1) + " &deg;C</span></div>";

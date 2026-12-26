@@ -1,3 +1,4 @@
+#include "src/services/service_mqtt.h"
 /*
  * ESP32 MMDVM Hotspot
  * Copyright (c) 2025-2026 PD2EMC and PD8JO
@@ -63,7 +64,6 @@ extern bool modeNxdnEnabled;
 extern bool modePocsagEnabled;
 extern bool dapnetEnabled;
 extern bool mqttEnabled;
-extern bool mqttConnected;
 extern unsigned long lastMqttAttempt;
 extern void saveSettings();
 
@@ -268,7 +268,7 @@ void registerAdminRoutes()
     String json = "[";
     json += "{\"id\":\"wifi\",\"label\":\"WiFi\",\"enabled\":true,\"connected\":" + String(wifiConn ? "true" : "false") + ",\"softap\":" + String((!wifiStaConn && wifiSoftAP) ? "true" : "false") + "},";
     json += "{\"id\":\"ethernet\",\"label\":\"Ethernet\",\"enabled\":" + String(ethEnabled ? "true" : "false") + ",\"connected\":" + String(ethConnected ? "true" : "false") + "},";
-    json += "{\"id\":\"mqtt\",\"label\":\"MQTT\",\"enabled\":" + String(mqttEnabled ? "true" : "false") + ",\"connected\":" + String(mqttConnected ? "true" : "false") + "},";
+    json += "{\"id\":\"mqtt\",\"label\":\"MQTT\",\"enabled\":" + String(mqttEnabled ? "true" : "false") + ",\"connected\":" + String(isMqttConnected() ? "true" : "false") + "},";
     json += "{\"id\":\"ntp\",\"label\":\"NTP\",\"enabled\":" + String(ntpEnabled ? "true" : "false") + ",\"connected\":" + String(ntpSynced ? "true" : "false") + "},";
     json += "{\"id\":\"wireguard\",\"label\":\"WireGuard\",\"enabled\":" + String(wgEnabled ? "true" : "false") + ",\"connected\":" + String(wireguardConnected ? "true" : "false") + "},";
     json += "{\"id\":\"oled\",\"label\":\"OLED\",\"enabled\":" + String(oledEnabled ? "true" : "false") + "},";

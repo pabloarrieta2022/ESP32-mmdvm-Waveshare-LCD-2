@@ -15,6 +15,10 @@
 #include "src/services/service_mqtt.h"
 #include "src/system/system_logger.h"
 #include "src/system/system_eth.h"
+#include "src/system/system_power.h"
+#include "src/system/ce_logic.h"
+#include <atomic>
+#include <esp_attr.h>
 #include "include/config.h"
 #include <WiFi.h>
 #include <WiFiClient.h>
@@ -35,21 +39,43 @@ extern String mqttCommandToken;
 extern String mdnsHostname;
 
 // MQTT status variables
-bool mqttConnected = false;
-unsigned long lastMqttAttempt = 0;
+static std::atomic<bool> mqttConnected{false};
+static unsigned long lastMqttAttempt = 0;
+static unsigned long subscribedAt = 0;
+static bool rebootRequested = false;
+static bool mqttRecovering = false;
+
+static constexpr uint32_t MQTT_ACTIVE = 0x4d515454;
+RTC_NOINIT_ATTR static volatile uint32_t mqttOperation;
+
+struct MqttSettings {
+  String broker, user, password, statusTopic, hardwareTopic, subscribeTopic, clientId;
+  uint16_t port, hardwareInterval;
+  bool hardwareLog;
+};
+static MqttSettings running;
 
 // Task handle for stack monitoring
 TaskHandle_t mqttTaskHandle = NULL;
 
-// MQTT client objects
-WiFiClient wifiClient;
-PubSubClient mqttClient(wifiClient);
+// PubSubClient 2.8 spins on available() while waiting for CONNACK. Give the idle task
+// a chance to run even when the peer accepts TCP but sends no MQTT response.
+class MqttWifiClient : public WiFiClient {
+public:
+  int available() override {
+    const int bytes = WiFiClient::available();
+    if (bytes <= 0) vTaskDelay(1);
+    return bytes;
+  }
+};
+
+static MqttWifiClient wifiClient;
+static PubSubClient mqttClient(wifiClient);
 
 // Forward declarations
-void mqttTask(void *parameter);
-void reconnectMqtt();
-void mqttCallback(char *topic, byte *payload, unsigned int length);
-void publishHardwareInfo();
+static void mqttTask(void *parameter);
+static void mqttCallback(char *topic, byte *payload, unsigned int length);
+static void publishHardwareInfo();
 
 /*
  * Initialize MQTT task
@@ -62,19 +88,56 @@ static SemaphoreHandle_t mqttLock()
   static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
   return m;
 }
+static unsigned mqttGuardDepth = 0;
 struct MqttGuard {
+  SemaphoreHandle_t mutex;
   bool ok;
-  explicit MqttGuard(uint32_t ms) { ok = xSemaphoreTakeRecursive(mqttLock(), pdMS_TO_TICKS(ms)) == pdTRUE; }
-  ~MqttGuard() { if (ok) xSemaphoreGiveRecursive(mqttLock()); }
+  explicit MqttGuard(uint32_t ms) : mutex(mqttLock()),
+      ok(mutex && xSemaphoreTakeRecursive(mutex, pdMS_TO_TICKS(ms)) == pdTRUE) {
+    if (ok && mqttGuardDepth++ == 0) mqttOperation = MQTT_ACTIVE;
+  }
+  ~MqttGuard() {
+    if (ok) {
+      if (--mqttGuardDepth == 0) mqttOperation = 0;
+      xSemaphoreGiveRecursive(mutex);
+    }
+  }
 };
+
+bool mqttRecoveryActive() { return mqttRecovering; }
+
+bool mqttSetCommandToken(const String &token) {
+  MqttGuard guard(250);
+  if (!guard.ok) return false;
+  mqttCommandToken = token;
+  return true;
+}
 
 void initMqttTask()
 {
-  // Configure MQTT client (server is set in reconnectMqtt() so runtime changes take effect)
-  mqttClient.setCallback(mqttCallback);
+  const auto reset = esp_reset_reason();
+  mqttRecovering = mqttOperation == MQTT_ACTIVE &&
+    (reset == ESP_RST_PANIC || reset == ESP_RST_INT_WDT || reset == ESP_RST_TASK_WDT || reset == ESP_RST_WDT);
+  mqttOperation = 0;
+  if (mqttRecovering) {
+    addLogMessage("[MQTT Task] Paused after an unexpected reset during MQTT activity. Check the broker settings and reboot to retry.");
+    return;
+  }
+  if (!mqttLock() || !mqttClient.setBufferSize(1024)) {
+    addLogMessage("[MQTT Task] Insufficient memory to start MQTT");
+    return;
+  }
 
-  // Increase buffer size for hardware info JSON (default 256 is too small)
-  mqttClient.setBufferSize(1024);
+  char macSuffix[9];
+  snprintf(macSuffix, sizeof(macSuffix), "%08X", (uint32_t)(ESP.getEfuseMac() & 0xFFFFFFFF));
+  // The web settings are applied on reboot. PubSubClient keeps a pointer to the hostname.
+  running = {mqttBroker, mqttUser, mqttPassword, mqttStatusTopic, mqttHardwareTopic,
+             mqttSubscribeTopic, mdnsHostname + "-" + macSuffix,
+             mqttPort, mqttSendHardwareInfo, mqttHardwareInfoLog};
+  mqttClient.setServer(running.broker.c_str(), running.port);
+  mqttClient.setCallback(mqttCallback);
+  mqttClient.setSocketTimeout(3);
+  wifiClient.setConnectionTimeout(3000);
 
   // Create MQTT task on core 0
   BaseType_t result = xTaskCreatePinnedToCore(
@@ -86,16 +149,13 @@ void initMqttTask()
       &mqttTaskHandle,    // Task handle
       0                   // Core 0
   );
-  if (result != pdPASS)
-    log_e("[MQTT] Task creation FAILED! Free heap: %u", ESP.getFreeHeap());
-
-  addLogMessage("[MQTT Task] Started");
+  if (result != pdPASS) addLogMessage("[MQTT Task] Insufficient stack memory to start MQTT");
 }
 
 /*
  * MQTT callback for incoming messages (subscriptions)
  */
-void mqttCallback(char *topic, byte *payload, unsigned int length)
+static void mqttCallback(char *topic, byte *payload, unsigned int length)
 {
   // String message = "";
   // for (unsigned int i = 0; i < length; i++)
@@ -115,7 +175,7 @@ void mqttCallback(char *topic, byte *payload, unsigned int length)
     return;
   }
 
-  addLogMessage("[MQTT Task] Message received on " + String(topic) + ": " + message);
+  addLogMessage("[MQTT Task] Command received on " + String(topic));
 
   // Extract a JSON string field value: finds "key":"value" and returns value
   auto extractJsonString = [](const String &json, const char *key) -> String {
@@ -149,11 +209,12 @@ void mqttCallback(char *topic, byte *payload, unsigned int length)
 
   if (cmd == "reboot")
   {
-    addLogMessage("[MQTT Task] Command: reboot");
-    mqttClient.publish(mqttStatusTopic.c_str(), "{\"status\":\"rebooting\"}");
-    mqttClient.loop();
-    delay(500);
-    ESP.restart();
+    // Ignore immediate replay on subscription and return from loop() before restarting.
+    if (millis() - subscribedAt < 3000) {
+      addLogMessage("[MQTT Task] Reboot ignored immediately after subscribing");
+      return;
+    }
+    rebootRequested = true;
   }
   else if (cmd == "get_hardware")
   {
@@ -165,7 +226,7 @@ void mqttCallback(char *topic, byte *payload, unsigned int length)
     addLogMessage("[MQTT Task] Command: get_status");
     unsigned long uptime = millis() / 1000;
     String status = "{\"status\":\"online\",\"uptime_seconds\":" + String(uptime) + "}";
-    mqttClient.publish(mqttStatusTopic.c_str(), status.c_str());
+    mqttClient.publish(running.statusTopic.c_str(), status.c_str());
   }
   else
   {
@@ -176,10 +237,8 @@ void mqttCallback(char *topic, byte *payload, unsigned int length)
 /*
  * Reconnect to MQTT broker
  */
-void reconnectMqtt()
+static void reconnectMqtt()
 {
-  MqttGuard g(5000);
-  if (!g.ok) return;
   // Only attempt reconnection at configured interval
   if (millis() - lastMqttAttempt < MQTT_RECONNECT_INTERVAL)
   {
@@ -194,40 +253,23 @@ void reconnectMqtt()
     return;
   }
 
-  addLogMessage("[MQTT Task] Attempting connection to " + mqttBroker + ":" + String(mqttPort));
+  addLogMessage("[MQTT Task] Attempting connection to " + running.broker + ":" + String(running.port));
 
-  // Apply current runtime broker settings (picks up any changes saved via web UI)
-  mqttClient.setServer(mqttBroker.c_str(), mqttPort);
-
-  // Use mDNS hostname + chip MAC suffix as client ID to ensure uniqueness per device
-  uint32_t chipId = (uint32_t)(ESP.getEfuseMac() & 0xFFFFFFFF);
-  char macSuffix[9];
-  snprintf(macSuffix, sizeof(macSuffix), "%08X", chipId);
-  String clientId = mdnsHostname + "-" + String(macSuffix);
-
-  // Attempt to connect
-  bool connected = false;
-  if (mqttUser.length() > 0 && mqttPassword.length() > 0)
-  {
-    // Connect with authentication
-    connected = mqttClient.connect(clientId.c_str(), mqttUser.c_str(), mqttPassword.c_str());
-  }
-  else
-  {
-    // Connect without authentication
-    connected = mqttClient.connect(clientId.c_str());
-  }
+  const bool connected = running.user.length()
+    ? mqttClient.connect(running.clientId.c_str(), running.user.c_str(), running.password.c_str())
+    : mqttClient.connect(running.clientId.c_str());
 
   if (connected)
   {
     mqttConnected = true;
-    addLogMessage("[MQTT Task] Connected to broker as " + clientId);
+    addLogMessage("[MQTT Task] Connected to broker as " + running.clientId);
 
     // Subscribe to topic if configured
-    if (mqttSubscribeTopic.length() > 0)
+    if (running.subscribeTopic.length() > 0)
     {
-      mqttClient.subscribe(mqttSubscribeTopic.c_str());
-      addLogMessage("[MQTT Task] Subscribed to: " + mqttSubscribeTopic);
+      subscribedAt = millis();
+      mqttClient.subscribe(running.subscribeTopic.c_str());
+      addLogMessage("[MQTT Task] Subscribed to: " + running.subscribeTopic);
 
 #if MQTT_CMD_ANNOUNCE
       // Announce available commands — token is always required
@@ -236,15 +278,15 @@ void reconnectMqtt()
                         "\"token_required\":true,"
                         "\"usage\":{\"cmd\":\"<command>\",\"token\":\"<your_token>\"},"
                         "\"example\":{\"cmd\":\"reboot\",\"token\":\"<your_token>\"},"
-                        "\"client\":\"" + clientId + "\"}";
-      mqttClient.publish(mqttSubscribeTopic.c_str(), announce.c_str());
-      addLogMessage("[MQTT Task] Command announce published to: " + mqttSubscribeTopic);
+                        "\"client\":\"" + running.clientId + "\"}";
+      mqttClient.publish(running.subscribeTopic.c_str(), announce.c_str());
+      addLogMessage("[MQTT Task] Command announce published to: " + running.subscribeTopic);
 #endif
     }
 
     // Publish connection message
-    String connectMsg = "{\"status\":\"connected\",\"client\":\"" + clientId + "\"}";
-    mqttClient.publish(mqttStatusTopic.c_str(), connectMsg.c_str());
+    String connectMsg = "{\"status\":\"connected\",\"client\":\"" + running.clientId + "\"}";
+    mqttClient.publish(running.statusTopic.c_str(), connectMsg.c_str());
 
     // Publish hardware information
     publishHardwareInfo();
@@ -259,49 +301,38 @@ void reconnectMqtt()
 /*
  * MQTT task - maintains connection and handles communication
  */
-void mqttTask(void *parameter)
+static void mqttTask(void *parameter)
 {
-  // Wait for any network connection (WiFi OR Ethernet)
-  while (WiFi.status() != WL_CONNECTED && !ethConnected)
-  {
-    vTaskDelay(1000 / portTICK_PERIOD_MS);
-  }
-
-  addLogMessage("[MQTT Task] Network connected, starting MQTT client");
-
-  // Timing for periodic hardware info publishing
+  addLogMessage("[MQTT Task] Started");
   unsigned long lastHardwareInfoSent = 0;
-
-  // Main MQTT loop
   while (true)
   {
-    // Maintain connection
-    if (!mqttClient.connected())
     {
-      mqttConnected = false;
-      reconnectMqtt();
-      // Reset timer after reconnection so hardware info is sent immediately next cycle
-      lastHardwareInfoSent = 0;
-    }
-    else
-    {
-      mqttConnected = true;
-      {
-        MqttGuard g(500);
-        if (g.ok) mqttClient.loop();
-      }
-
-      // Periodically send hardware info — read global so web UI changes take effect immediately
-      unsigned long now = millis();
-      if (now - lastHardwareInfoSent >= (unsigned long)mqttSendHardwareInfo * 1000UL)
-      {
-        publishHardwareInfo();
-        lastHardwareInfoSent = now;
+      MqttGuard guard(500);
+      if (guard.ok) {
+        if (!mqttClient.connected()) {
+          mqttConnected = false;
+          reconnectMqtt();
+          lastHardwareInfoSent = millis();
+        } else {
+          mqttConnected = mqttClient.loop();
+          const unsigned long now = millis();
+          if (mqttConnected && now - lastHardwareInfoSent >= (unsigned long)running.hardwareInterval * 1000UL) {
+            publishHardwareInfo();
+            lastHardwareInfoSent = now;
+          }
+        }
+        if (rebootRequested) {
+          addLogMessage("[MQTT Task] Command: reboot");
+          mqttClient.publish(running.statusTopic.c_str(), "{\"status\":\"rebooting\"}");
+        }
       }
     }
-
-    // Check every 100ms
-    vTaskDelay(100 / portTICK_PERIOD_MS);
+    if (rebootRequested) {
+      vTaskDelay(pdMS_TO_TICKS(500));
+      ESP.restart();
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
   }
 }
 
@@ -320,7 +351,7 @@ bool publishMqtt(const char *topic, const char *payload)
     result = mqttClient.publish(topic, payload);
   }
 
-  if (mqttHardwareInfoLog)
+  if (running.hardwareLog)
   {
     if (result)
     {
@@ -348,13 +379,13 @@ bool publishMqtt(const char *topic, String payload)
  */
 bool isMqttConnected()
 {
-  return mqttConnected && mqttClient.connected();
+  return mqttConnected.load();
 }
 
 /*
  * Publish hardware information to MQTT (called on connect)
  */
-void publishHardwareInfo()
+static void publishHardwareInfo()
 {
   MqttGuard g(1000);
   if (!g.ok) return;
@@ -380,7 +411,7 @@ void publishHardwareInfo()
   json += "\"cpu_freq_mhz\":" + String(ESP.getCpuFreqMHz()) + ",";
 
   // CPU Temperature
-  float tempC = temperatureRead();
+  float tempC = cpuTemperatureC();
   if (tempC > -40 && tempC < 125)
   {
     json += "\"cpu_temp_c\":" + String(tempC, 1) + ",";
@@ -431,7 +462,7 @@ void publishHardwareInfo()
   json += "\"build_date\":\"" + String(__DATE__) + " " + String(__TIME__) + "\",";
 
   // Network info
-  json += "\"wifi_ssid\":\"" + WiFi.SSID() + "\",";
+  json += "\"wifi_ssid\":\"" + jsonEscape(WiFi.SSID()) + "\",";
   json += "\"wifi_rssi\":" + String(WiFi.RSSI()) + ",";
   json += "\"ip_address\":\"" + WiFi.localIP().toString() + "\",";
   json += "\"mac_address\":\"" + WiFi.macAddress() + "\"";
@@ -439,10 +470,10 @@ void publishHardwareInfo()
   json += "}";
 
   // Publish to hardware topic
-  if (mqttClient.publish(mqttHardwareTopic.c_str(), json.c_str()))
+  if (mqttClient.publish(running.hardwareTopic.c_str(), json.c_str()))
   {
-    if (mqttHardwareInfoLog)
-      addLogMessage(String("[MQTT Task] Hardware info published to ") + mqttHardwareTopic);
+    if (running.hardwareLog)
+      addLogMessage(String("[MQTT Task] Hardware info published to ") + running.hardwareTopic);
   }
   else
   {

@@ -1,3 +1,4 @@
+#include "src/system/system_power.h"
 /*
  * ESP32 MMDVM Hotspot
  * Copyright (c) 2025-2026 PD2EMC and PD8JO
@@ -1045,7 +1046,7 @@ static void drawSystemPage() {
     {TR("Uptime"), String(upBuf)},
     {"Heap",     TRF("%s KB free (min %s KB)", String(ESP.getFreeHeap() / 1024), String(ESP.getMinFreeHeap() / 1024))},
     {"PSRAM",    TRF("%s KB free", String(ESP.getFreePsram() / 1024))},
-    {TR("CPU temp"), String(temperatureRead(), 1) + " \xC2\xB0" "C"},
+    {TR("CPU temp"), String(cpuTemperatureC(), 1) + " \xC2\xB0" "C"},
     {"MAC",      tftPrivacy ? String("AA:BB:CC:DD:EE:FF") : WiFi.macAddress()},
     {TR("Battery"), !BOARD.hasBattery ? String("-") : onUsb ? String(batteryVolts(), 2) + " V  USB"
                  : String(batteryVolts(), 2) + " V  " + String(batteryPercent(batteryAvg)) + "%" +
@@ -1353,12 +1354,13 @@ static void drawCallView(const CallView &v, int pulse) {
       route = dmrXlxLabel();                        // XLX: the reflector and module instead of TG 6
     if (v.slot) route += (route.length() ? "  TS" : "TS") + String(v.slot);
     printFit(route, 6, 123, 2, accent, 15);
-    // A separate slot below the route and above the footer, clear of the operator card.
-    constexpr int16_t flagX = 164;
-    constexpr int16_t flagY = 140;
-    if (callerIso && drawFlag(callerIso, flagX, flagY))
-      g->drawRect(flagX - 1, flagY - 1, FLAG_W + 2, FLAG_H + 2, C_GRID);
   }
+
+  // Draw over the map after the highlight and path, beside the caller's callsign.
+  constexpr int16_t flagX = MAP_X + WORLDMAP_W - FLAG_W - 2;
+  constexpr int16_t flagY = MAP_Y + 8;
+  if (callerIso && drawFlag(callerIso, flagX, flagY))
+    g->drawRect(flagX - 1, flagY - 1, FLAG_W + 2, FLAG_H + 2, C_DIM);
 
   // Right: caller panel
   g->fillRoundRect(196, 26, 120, 124, 6, C_BAR);

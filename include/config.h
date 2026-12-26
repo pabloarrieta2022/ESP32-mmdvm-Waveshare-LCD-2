@@ -509,7 +509,7 @@ const int OLED_TASK_STACK = 5000;    // measured ~2.2 KB used, DMR off (2026-12-
 const int LED_TASK_STACK = 2000;
 const int SENSOR_TASK_STACK = 4000;
 const int NTP_TASK_STACK = 4096;
-const int MQTT_TASK_STACK = 4096;
+const int MQTT_TASK_STACK = 6144;
 const int ARDUINO_OTA_TASK_STACK = 4096;
 const int MODEM_TASK_STACK = 6000;   // measured ~2.2 KB used incl. init, DMR off (2026-12-04); 2.0 KB with DMR on (2026-12-09)
 // WireGuard Task Settings

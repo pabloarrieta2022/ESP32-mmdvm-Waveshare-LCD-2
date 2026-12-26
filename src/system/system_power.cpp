@@ -30,6 +30,15 @@ void powerActivity() { lastActivityMs = millis(); }
 
 bool powerIsIdle() { return idle; }
 
+float cpuTemperatureC() {
+  // Arduino's S3 temperature driver shares a single handle across the display, web and MQTT.
+  static SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
+  if (!mutex || xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) != pdTRUE) return NAN;
+  const float temperature = temperatureRead();
+  xSemaphoreGive(mutex);
+  return temperature;
+}
+
 extern volatile bool ethConnected;
 
 static void setWifiPs(wifi_ps_type_t ps)

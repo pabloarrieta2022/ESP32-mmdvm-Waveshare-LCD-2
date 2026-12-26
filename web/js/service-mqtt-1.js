@@ -301,6 +301,9 @@ function saveAllMqttSettings() {
           'Content-Type':'application/x-www-form-urlencoded'
         },
         body:body
+      }).then(function(result) {
+        if (!result.ok) throw new Error("HTTP " + result.status);
+        return result;
       });
     };
     var enabled = document.getElementById('mqtt-enabled').checked ? '1' : '0';
@@ -311,9 +314,7 @@ function saveAllMqttSettings() {
     var hw = document.getElementById('mqtt-topic-hw').value;
     var sub = document.getElementById('mqtt-topic-sub').value;
     var hwLog = document.getElementById('mqtt-hw-log').checked ? '1' : '0';
-    post('/api/save-mqtt-service', 'enabled=' + enabled)    .then(function() {
-      return post('/api/save-mqtt-broker', 'broker=' + encodeURIComponent(broker) + '&port=' + port);
-    })
+    post('/api/save-mqtt-broker', 'broker=' + encodeURIComponent(broker) + '&port=' + port)
     .then(function() {
       return post('/api/save-mqtt-auth', 'user=' + encodeURIComponent(user) + '&pass=' + encodeURIComponent(pass));
     })
@@ -322,6 +323,9 @@ function saveAllMqttSettings() {
     })
     .then(function() {
       return post('/api/save-mqtt-advanced', 'interval=' + interval + '&hwlog=' + hwLog);
+    })
+    .then(function() {
+      return post('/api/save-mqtt-service', 'enabled=' + enabled);
     })
     .then(function() {
       showAlert('All MQTT settings saved.<br><br>The device will now reboot.');

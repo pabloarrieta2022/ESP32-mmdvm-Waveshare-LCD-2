@@ -577,7 +577,7 @@ void loadSettings()
     mqttPocsagTaskTopic = getStringNonEmpty("mq_pocsag_task", MQTT_POCSAG_TASK_TOPIC);
     mqttDapnetTaskTopic = getStringNonEmpty("mq_dapnet_task", MQTT_DAPNET_TASK_TOPIC);
 
-    mqttSubscribeTopic = getStringNonEmpty("mqtt_sub", MQTT_SUBSCRIBE_TOPIC);
+    mqttSubscribeTopic = preferences.getString("mqtt_sub", MQTT_SUBSCRIBE_TOPIC);
     mqttSendHardwareInfo = preferences.getUShort("mqtt_hw_int", MQTT_SEND_HARDWARE_INFO);
     mqttHardwareInfoLog = preferences.getBool("mqtt_hw_log", MQTT_HARDWARE_INFO_LOG);
     mqttCommandToken = preferences.getString("mqtt_cmd_tok", MQTT_CMD_TOKEN);

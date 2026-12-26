@@ -1,3 +1,4 @@
+#include "src/services/service_mqtt.h"
 #include "../include/web_assets.h"
 #include "../include/html_out.h"
 /*
@@ -53,6 +54,9 @@ String getServiceMqttPageHTML()
 
   html += "<div class='admin-grid'>";
 
+  if (mqttRecoveryActive())
+    html += "<div class='info' style='margin-bottom:12px'>MQTT paused after an unexpected reset. Check the settings, then save and reboot to retry.</div>";
+
   // Card 1: MQTT Enable/Disable
   html += "<div class='card'>"
           "<h3>MQTT Service</h3>"
@@ -78,7 +82,7 @@ String getServiceMqttPageHTML()
           "<span class='metric-label'>Port:</span>";
   html += "<input type='text' id='mqtt-port' value='" + String(mqttPort) + "' style='width: 120px; padding-right: 8px;'>";
   html += "</div>"
-          "<p style='font-size:0.85em;color:#666;margin-top:10px;'>Default: 1883 (MQTT), 8883 (MQTT over TLS)</p>"
+          "<p style='font-size:0.85em;color:#666;margin-top:10px;'>TCP MQTT. Default port: 1883.</p>"
           "<div class='action-buttons-vertical' style='margin-top:15px;'>"
           "<button class='btn btn-success' onclick='saveMqttBroker()'>Save</button>"
           "<button class='btn btn-danger' onclick='resetMqttBroker()'>Reset to Default</button>"
@@ -150,7 +154,7 @@ String getServiceMqttPageHTML()
   // Card 6: Command Token
   html += "<div class='card'>"
           "<h3>Command Token</h3>"
-          "<p style='font-size:0.85em;color:#666;margin-bottom:10px;'>Token required in MQTT commands. Leave empty to disable token check.</p>"
+          "<p style='font-size:0.85em;color:#666;margin-bottom:10px;'>Token required in MQTT commands. Leave empty to disable remote commands.</p>"
           "<div class='metric'>"
           "<span class='metric-label'>Token:</span>"
           "<input type='text' id='mqtt-cmd-token' value='' placeholder='(none)' style='width:160px;padding-right:8px;font-family:monospace;' readonly>"

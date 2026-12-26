@@ -1,3 +1,4 @@
+#include "src/services/service_mqtt.h"
 #include "../include/web_assets.h"
 #include "../include/html_out.h"
 /*
@@ -55,7 +56,6 @@ extern bool modePocsagEnabled;
 
 // MQTT
 extern bool mqttEnabled;
-extern bool mqttConnected;
 extern String mqttBroker;
 extern uint16_t mqttPort;
 extern String mqttUser;
@@ -301,8 +301,8 @@ String getSystemStatusPageHTML()
           "<h3>MQTT Status</h3>";
   if (mqttEnabled)
   {
-    String mqttClass = mqttConnected ? "connected" : "disconnected";
-    html += "<div class='status " + mqttClass + "'>Status: " + (mqttConnected ? "Connected" : "Disconnected") + "</div>";
+    String mqttClass = isMqttConnected() ? "connected" : "disconnected";
+    html += "<div class='status " + mqttClass + "'>Status: " + (isMqttConnected() ? "Connected" : "Disconnected") + "</div>";
     html += "<div class='metric'><span class='metric-label'>Broker:</span><span class='metric-value'>" + (mqttBroker.length() > 0 ? mqttBroker : String("Not configured")) + "</span></div>";
     html += "<div class='metric'><span class='metric-label'>Port:</span><span class='metric-value'>" + String(mqttPort) + "</span></div>";
     html += "<div class='metric'><span class='metric-label'>Username:</span><span class='metric-value'>" + (mqttUser.length() > 0 ? mqttUser : String("None")) + "</span></div>";
@@ -542,7 +542,7 @@ String getSystemStatusAPIJSON()
   // MQTT Status
   json += "\"mqtt\":{";
   json += "\"enabled\":" + String(mqttEnabled ? "true" : "false") + ",";
-  json += "\"connected\":" + String(mqttConnected ? "true" : "false") + ",";
+  json += "\"connected\":" + String(isMqttConnected() ? "true" : "false") + ",";
   json += "\"broker\":\"" + mqttBroker + "\",";
   json += "\"port\":" + String(mqttPort) + ",";
   json += "\"username\":\"" + mqttUser + "\",";

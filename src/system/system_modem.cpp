@@ -778,7 +778,7 @@ void modemTask(void *parameter)
   while (true)
   {
     // Deferred firmware version publish: retry until MQTT is connected.
-    if (!firmwareVersionPublished && mqttConnected &&
+    if (!firmwareVersionPublished && isMqttConnected() &&
         modemFirmwareVersion.length() > 0 && modemFirmwareVersion != "Unknown")
     {
       publishMqtt(mqttModemTaskTopic.c_str(),

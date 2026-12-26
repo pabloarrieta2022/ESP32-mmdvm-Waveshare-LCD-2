@@ -504,7 +504,7 @@ void drawMQTTmiddle()
 {
   display.setCursor(0, 26);
   display.print("Status: ");
-  display.println(mqttConnected ? "Connected" : "Disconnected");
+  display.println(isMqttConnected() ? "Connected" : "Disconnected");
 
   display.setCursor(0, 38);
   String broker = mqttBroker;
@@ -906,7 +906,7 @@ void displaySystemInfo()
   }
 
   // 'M' = MQTT connected (drawn twice for bold effect)
-  if (mqttConnected)
+  if (isMqttConnected())
   {
     display.setCursor(iconX, 0);     display.print('M');
     display.setCursor(iconX + 1, 0); display.print('M');
